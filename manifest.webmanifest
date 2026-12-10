@@ -1,0 +1,11 @@
+{
+  "name": "Cockpit",
+  "short_name": "Cockpit",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#070b17",
+  "theme_color": "#070b17",
+  "icons": [{ "src": "lib/tk-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }]
+}
