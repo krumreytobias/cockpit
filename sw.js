@@ -1,5 +1,5 @@
 /* Hält nur die App-Dateien für den Start bereit (immer zuerst aus dem Netz). Daten aus dem OneDrive werden nie zwischengespeichert. */
-const CACHE = 'cockpit-handy-v1';
+const CACHE = 'cockpit-handy-v2';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
