@@ -93,7 +93,7 @@
     const v = t || { text: '', prio: 2, due: '', area: '', goal: '', notes: '' };
     const areas = [...new Set(st.c.todos.map(x => x.area).filter(Boolean))].sort();
     const dlg = $('#dlg');
-    dlg.innerHTML = `<form method="dialog"><h2>${t ? 'To-do' : 'Neues To-do'}</h2>
+    dlg.innerHTML = `<form method="dialog"><h2>${t ? 'To-do bearbeiten' : 'Neues To-do'}</h2>
       <label class="field"><span>Was ist zu tun?</span><textarea name="text" required>${esc(v.text)}</textarea></label>
       <div class="field"><span>Priorität</span><div class="seg" data-prio="${v.prio || 2}">${[1, 2, 3].map(p => `<button type="button" data-p="${p}" class="${(v.prio || 2) === p ? 'on' : ''}">${PRIO[p]}</button>`).join('')}</div></div>
       <div class="two"><label class="field"><span>Fällig</span><input type="date" name="due" value="${esc(v.due)}"></label>
@@ -198,7 +198,7 @@
     const done = st.c.todos.filter(t => t.done && t.doneAt && Date.now() - t.doneAt < 3 * 864e5).sort((a, b) => b.doneAt - a.doneAt);
     const h = block('Überfällig', g.over, 'red', todoItem) + block('Heute', g.today, 'hl', todoItem) + block('Nächste 7 Tage', g.week, '', todoItem)
       + block('Später', g.later, '', todoItem) + block('Ohne Datum', g.none, '', todoItem) + block('Zuletzt erledigt', done, '', todoItem);
-    return h || '<p class="empty">Alles erledigt. Stark!</p>';
+    return h ? '<p class="hint">Kreis = erledigt · Text antippen = bearbeiten</p>' + h : '<p class="empty">Alles erledigt. Stark!</p>';
   }
   function viewLeads() {
     if (!st.l) return '<p class="empty">LeadBase-Datei nicht gefunden.</p>';
@@ -270,6 +270,8 @@
     else if (a.dataset.act === 'lead' && ld) leadDialog(ld.dataset.lead);
   });
   $('#fab').onclick = () => todoDialog(null);
+  const CHAT = (window.HANDY_CONFIG || {}).chatUrl;
+  if (CHAT) { $('#chat').href = CHAT; $('#chat').hidden = false; }
   $('#reload').onclick = () => loadAll();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && st.c && Date.now() - st.loadedAt > 20000) loadAll(true); });
   setInterval(() => { if (!document.hidden && st.c && !$('#dlg').open) loadAll(true); }, 60000);
