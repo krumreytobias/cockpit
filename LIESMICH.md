@@ -7,7 +7,10 @@ keine Daten – deshalb darf er öffentlich gehostet werden.
 Kann: Heute-Übersicht, To-dos (abhaken, anlegen, ändern, löschen), rollierende Aufgaben abhaken, Wochenziele tippen,
 LeadBase ansehen (mit Verlauf), Ziele, Haushalt-Kennzahlen. Leads und Haushalt nur lesen.
 
-## Einmal einrichten
+## Stand
+Live seit 10.12.2026 unter https://krumreytobias.github.io/cockpit/ (Registrierung „Cockpit Handy“ im Azure-Verzeichnis von Tobias).
+
+## Einmal einrichten (so wurde es gemacht)
 1. **GitHub Pages:** öffentliches Repository (z. B. `cockpit`) mit dem Inhalt dieses Ordners, Einstellungen › Pages ›
    „Deploy from a branch“, Branch `main`, Ordner `/`. Adresse danach: `https://<name>.github.io/cockpit/`.
 2. **Microsoft (App-Registrierung):** https://entra.microsoft.com › App-Registrierungen › Neue Registrierung
