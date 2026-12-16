@@ -4,8 +4,19 @@ Web-App im Browser des Handys (auf den Startbildschirm legbar). Liest und änder
 OneDrive über Microsoft Graph, nach Anmeldung mit dem Microsoft-Konto. In diesem Ordner stehen nur Programmdateien,
 keine Daten – deshalb darf er öffentlich gehostet werden.
 
-Kann: Heute-Übersicht, To-dos (abhaken, anlegen, ändern, löschen), rollierende Aufgaben abhaken, Wochenziele tippen,
-LeadBase ansehen (mit Verlauf), Ziele, Haushalt-Kennzahlen. Leads und Haushalt nur lesen.
+Kann (überarbeitet 16.12.2026):
+- **Heute:** Kacheln (To-dos fällig, Leads fällig, Routinen, Wochenziele), Zoom-Räume, alles Fällige mit Knöpfen
+  (Leads, überfällige und heutige To-dos, „Alle auf heute“), Routinen, Wochenziele, die nächsten 7 Tage nach Tagen.
+  Lange Listen zeigen erst die ersten Einträge („weitere anzeigen“).
+- **To-dos:** Offen/Erledigt, Filter (Hoch, Ziele, Claude), Anlegen/Ändern/Löschen mit Datums-Schnellwahl.
+- **Leads (bearbeitbar):** Heute (Fällig, Rückstau, Demnächst), Pipeline, Service, Inaktiv, Suche. Detailblatt mit
+  Erledigt → nächster Schritt, Verschieben (Morgen/+3/+7), Termin eintragen/ändern/ausgefallen, Termin hat stattgefunden
+  (T1-Weg, T2 → T3 oder T2+, T3 → Service mit Wiedervorlage), Kontakt gehabt (+ nächster Schritt bzw. Wiedervorlage),
+  Notiz, Inaktiv/Reaktivieren, neuer Kontakt (Plus-Knopf). Gleiche Logik wie am PC (`lib/leads-rechnen.js`).
+- **Ziele:** Etappenziel-Countdown, Wochenziele, Ziele mit Fortschritt; Teilziele abhaken bzw. Wert eintragen.
+- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Haushalt-Kennzahlen (nur lesen), Claude-Chat, Abmelden.
+- Zeigt beim Öffnen sofort den letzten Stand (Handy-Speicher `tk-handy-cache`, wird beim Abmelden gelöscht) und lädt
+  dann nach; „offline, Stand …“ im Kopf, wenn das Laden scheitert. Nach unten ziehen = aktualisieren.
 
 ## Stand
 Live seit 10.12.2026 unter https://krumreytobias.github.io/cockpit/ (Registrierung „Cockpit Handy“ im Azure-Verzeichnis von Tobias).
@@ -28,3 +39,6 @@ Live seit 10.12.2026 unter https://krumreytobias.github.io/cockpit/ (Registrieru
   (liest die Dateien vom PC, speichert nichts).
 - Speichern: Datei frisch laden, nur die eine Änderung anwenden, mit `If-Match` (eTag) hochladen, bei Konflikt
   wiederholen. To-dos/Routinen einzeln mit `updatedAt`, Gelöschtes in `removed`, `savedAt` wird gesetzt – wie `todo.mjs`.
+  Leads: Datei normalisieren, nur den einen Kontakt ändern und dessen `updatedAt` setzen (`leadDo` in `app.js`); das
+  Cockpit am PC führt je Kontakt nach `updatedAt` zusammen.
+- Testen am PC mit Handy-Größe: Testbrowser auf „mobile“ stellen; `window.__handy` gibt Zugriff auf Zustand und Ansichten.
