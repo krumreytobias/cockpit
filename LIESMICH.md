@@ -14,7 +14,12 @@ Kann (überarbeitet 16.12.2026):
   (T1-Weg, T2 → T3 oder T2+, T3 → Service mit Wiedervorlage), Kontakt gehabt (+ nächster Schritt bzw. Wiedervorlage),
   Notiz, Inaktiv/Reaktivieren, neuer Kontakt (Plus-Knopf). Gleiche Logik wie am PC (`lib/leads-rechnen.js`).
 - **Ziele:** Etappenziel-Countdown, Wochenziele, Ziele mit Fortschritt; Teilziele abhaken bzw. Wert eintragen.
-- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Haushalt-Kennzahlen (nur lesen), Claude-Chat, Abmelden.
+- **Haushalt (nur lesen, seit 16.12.2026):** eigener Reiter mit Übersicht (Einnahmen, Ausgaben, Saldo, Nettovermögen,
+  Notfallrücklage mit Fortschritt, Konsumkonto-Übertrag, demnächst fällige Zahlungen, Kosten nach Kategorie und nach
+  Zahlweise, „Noch zu klären“), **Ausgaben** (alle laufenden Kosten nach Kategorie, größte zuerst, mit Zahlweise,
+  Betrag je Zahlung, Monatsanteil, nächster Fälligkeit, Suche, Filter „Betrag fehlt“), Einnahmen, Vermögen, Zahlungen.
+  Eintrag antippen = Detailblatt. Rechnungen aus `lib/haushalt-rechnen.js` wie am PC; ändern weiter am PC oder über Claude.
+- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat, Abmelden.
 - Zeigt beim Öffnen sofort den letzten Stand (Handy-Speicher `tk-handy-cache`, wird beim Abmelden gelöscht) und lädt
   dann nach; „offline, Stand …“ im Kopf, wenn das Laden scheitert. Nach unten ziehen = aktualisieren.
 
@@ -42,3 +47,5 @@ Live seit 10.12.2026 unter https://krumreytobias.github.io/cockpit/ (Registrieru
   Leads: Datei normalisieren, nur den einen Kontakt ändern und dessen `updatedAt` setzen (`leadDo` in `app.js`); das
   Cockpit am PC führt je Kontakt nach `updatedAt` zusammen.
 - Testen am PC mit Handy-Größe: Testbrowser auf „mobile“ stellen; `window.__handy` gibt Zugriff auf Zustand und Ansichten.
+  Mit Beispieldaten testen (das Repo ist öffentlich, keine echten Finanzdaten in Screenshots oder Dateien): im Testbrowser
+  `__handy.st.busy = true` (stoppt das Nachladen), dann `__handy.st.h = Haushalt.normalize({…})` und `__handy.goTab('haushalt')`.

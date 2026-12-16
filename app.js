@@ -1,5 +1,5 @@
 /* Handy-Cockpit: Ansichten und Bedienung. Daten liest/schreibt daten.js (OneDrive), Logik kommt aus lib/ (wie im Cockpit).
-   Aufbau: Heute (Überblick + Fälliges) · To-dos · Leads (bearbeitbar wie am PC) · Ziele · Mehr (Zoom, Links, Haushalt).
+   Aufbau: Heute (Überblick + Fälliges) · To-dos · Leads (bearbeitbar wie am PC) · Ziele · Haushalt (nur lesen) · Mehr (Zoom, Links).
    Der letzte Stand liegt im Handy-Speicher (tk-handy-cache), damit die App sofort etwas zeigt und dann nachlädt. */
 (function () {
   'use strict';
@@ -8,10 +8,11 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const FILES = { c: 'cockpit-daten.json', l: 'leadbase-daten.json', h: 'haushalt-daten.json' };
   const CACHE = 'tk-handy-cache';
-  const TABS = ['heute', 'todos', 'leads', 'ziele', 'mehr'];
-  const TITLES = { heute: 'Heute', todos: 'To-dos', leads: 'Leads', ziele: 'Ziele', mehr: 'Mehr' };
+  const TABS = ['heute', 'todos', 'leads', 'ziele', 'haushalt', 'mehr'];
+  const TITLES = { heute: 'Heute', todos: 'To-dos', leads: 'Leads', ziele: 'Ziele', haushalt: 'Haushalt', mehr: 'Mehr' };
   const st = { tab: TABS.includes(localStorage.getItem('tk-handy-tab')) ? localStorage.getItem('tk-handy-tab') : 'heute',
-    c: null, l: null, h: null, loadedAt: 0, busy: false, err: false, todoView: 'offen', todoFilter: '', leadView: 'heute', leadStage: '', leadQ: '', open: {} };
+    c: null, l: null, h: null, loadedAt: 0, busy: false, err: false, todoView: 'offen', todoFilter: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
+    hhView: 'overview', hhFilter: 'all', hhQ: '' };
   const PRIO = { 1: 'hoch', 2: 'mittel', 3: 'niedrig' };
   const TAG = { potenzial: 'Pot.', gespraech: 'Gespr.', t0: 'T0', t1: 'T1', t2: 'T2', t3: 'T3', service: 'Service', absage: 'Absage' };
   const I = {
@@ -28,7 +29,6 @@
   const deDate = k => { const d = R.parse(k); return R.WD[(d.getDay() + 6) % 7 + 1] + ' ' + String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.'; };
   const when = k => { if (!k) return ''; const f = R.fmt(k, now()); return ['heute', 'morgen', 'gestern'].includes(f) ? f : deDate(k); };
   const days = (a, b) => Math.round((R.parse(b) - R.parse(a)) / 864e5);
-  const euro = n => (Math.round(n) || 0).toLocaleString('de-DE') + ' €';
   const plain = s => String(s || '').replace(/\*/g, '').replace(/\n/g, ' ');
   const goals = () => (st.c && st.c.board && st.c.board.goals) || [];
   const goalName = id => (goals().find(g => g.id === id) || {}).title || '';
@@ -553,22 +553,141 @@
         apply(FILES.c, x => { x.progress = x.progress || {}; x.progress.subs = x.progress.subs || {}; x.progress.subs[id] = val; }, 'Gespeichert'); };
     });
   }
+  /* ---------- Haushalt (nur lesen): Reiter wie am PC, Rechnungen aus lib/haushalt-rechnen.js ---------- */
+  const HH_VIEWS = [['overview', 'Übersicht'], ['costs', 'Ausgaben'], ['income', 'Einnahmen'], ['assets', 'Vermögen'], ['payments', 'Zahlungen']];
+  const HH_COL = { 'Wohnen': '#6d8dff', 'Versicherungen': '#2ec5ff', 'täglicher Bedarf': '#34d399', 'Sparpläne': '#f5b841', 'Konsum': '#d946ef', // Farben wie am PC
+    'Gesundheit & Weiterbildung': '#22d3ee', 'Freizeit & Urlaub': '#fb923c', 'Betriebsausgaben': '#9b5cf6', 'Auto und Transport': '#fb7185', 'Abos & Mitgliedschaften': '#a3e635' };
+  const hhCol = c => HH_COL[c] || '#6d8dff';
+  const E = (n, sign) => H.euro(n, sign);
+  const hhAmt = (val, sub, cls = '') => `<div class="amt${cls ? ' ' + cls : ''}">${val}${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const hhDate = k => { const n = days(today(), k); return n < 0 ? `<span class="red">${esc(deDate(k))} · überfällig</span>` : n === 0 ? '<span class="cy">heute</span>' : n <= 7 ? `<span class="cy">${esc(when(k))}</span>` : esc(deDate(k)) + (n > 300 ? ' ' + k.slice(0, 4) : ''); };
+  const hhCats = k => k.cats.filter(c => c.count).sort((a, b) => b.perMonth - a.perMonth); // größte zuerst
+  const hhOpenPays = () => st.h.payments.filter(p => !p.done);
+  const hhCheckPays = () => hhOpenPays().filter(p => p.check || (!p.date && !p.monthly));
+  /* Fälligkeiten der Kostenpunkte (nächste Zahlung im Rhythmus der Zahlweise) */
+  const hhPlan = maxDays => st.h.costs.map(x => [x, H.nextDue(x)]).filter(([, d]) => d && days(today(), d) <= maxDays).sort((a, b) => a[1].localeCompare(b[1]));
+
+  const hhCostItem = x => {
+    const a = H.num(x.amount), m = H.monthly(x), n = H.MONTHS[x.cycle] || 0, due = H.nextDue(x);
+    const meta = [x.cycle ? esc(x.cycle) + (n > 1 && a ? ' · ' + E(a) : '') : '<span class="gold">Zahlweise fehlt</span>', a ? '' : '<span class="red">Betrag fehlt</span>', due ? 'nächste ' + hhDate(due) : ''].filter(Boolean).join(' · ');
+    return `<div class="item tap" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${meta}</div>${x.notes ? `<div class="note clamp1">${esc(x.notes)}</div>` : ''}</div>${hhAmt(E(m), 'mtl.', m ? '' : 'zero')}</div>`;
+  };
+  const hhPayItem = p => {
+    const when2 = p.monthly ? 'monatlich' : p.date ? hhDate(p.date) : '<span class="gold">Datum fehlt</span>';
+    return `<div class="item tap${p.done ? ' done' : ''}" data-act="hh-item" data-k="payments" data-id="${esc(p.id)}"><div class="body"><div class="tx">${esc(p.name)}</div>
+      <div class="meta">${p.done ? 'bezahlt' : when2}${p.check && !p.done ? ' · <span class="gold">prüfen</span>' : ''}</div>${p.notes ? `<div class="note clamp1">${esc(p.notes)}</div>` : ''}</div>${hhAmt(E(H.num(p.amount)))}</div>`;
+  };
+  const hhPlanItem = ([x, d]) => `<div class="item tap" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${hhDate(d)} · ${esc(x.cycle)}</div></div>${hhAmt(E(H.num(x.amount)))}</div>`;
+
+  function hhOverview(k) {
+    const h = st.h, pct = k.reserve ? Math.min(100, k.liquid / k.reserve * 100) : 0;
+    const cats = hhCats(k), max = Math.max(1, ...cats.map(c => c.perMonth));
+    const check = hhCheckPays(), open = k.missing.length + k.noCycle.length + check.length;
+    let x = `<div class="kpis" style="margin-top:12px">
+      <div class="kpi"><span>Einnahmen / Monat</span><b>${E(k.incomeMonth)}</b></div><div class="kpi"><span>Ausgaben / Monat</span><b>${E(k.costMonth)}</b></div>
+      <div class="kpi"><span>Saldo / Monat</span><b class="${k.balance < 0 ? 'red' : 'ok'}">${E(k.balance, true)}</b></div>
+      <button class="kpi tap" data-act="hh-view" data-v="assets"><span>Nettovermögen</span><b>${E(k.net)}</b></button></div>`;
+    x += `<h2>Notfallrücklage <small>${k.reserveMonths} Monatsausgaben · ${esc(h.settings.safety)}</small></h2>
+      <div class="card hh-card"><div class="hh-row"><span>Ziel</span><b class="hh-big">${E(k.reserve)}</b></div>
+      <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="hh-row meta" style="margin-top:6px"><span>liquide: <b>${E(k.liquid)}</b></span><span>${k.liquid >= k.reserve ? '<b class="ok">Ziel erreicht</b>' : 'es fehlen <b class="gold">' + E(k.reserve - k.liquid) + '</b>'}</span></div></div>`;
+    const cons = cats.filter(c => c.consumer).map(c => c.name);
+    x += `<h2>Konsumkonto <small>Übertrag pro Monat</small></h2><div class="card hh-card"><div class="hh-row"><span>${cons.length ? esc(cons.join(', ')) : 'keine Kategorie gewählt'}</span><b class="hh-big">${E(k.consumer)}</b></div></div>`;
+    const plan = hhPlan(45), soon = hhOpenPays().filter(p => !p.monthly && p.date && days(today(), p.date) <= 45);
+    const upcoming = soon.map(p => [p.date, hhPayItem(p)]).concat(plan.map(e => [e[1], hhPlanItem(e)])).sort((a, b) => a[0].localeCompare(b[0]));
+    if (upcoming.length) x += `<h2>Demnächst fällig <button class="lnk" data-act="hh-view" data-v="payments">Alle Zahlungen ›</button></h2>` + `<div class="list">${upcoming.slice(0, 4).map(e => e[1]).join('')}</div>`;
+    x += `<h2>Kosten nach Kategorie <small>pro Monat</small></h2><div class="list">` + cats.map(c => `<button class="cat tap" style="--cc:${hhCol(c.name)}" data-act="hh-cat" data-v="${esc(c.name)}">
+      <div class="hh-row"><span class="cn"><i></i>${esc(c.name)} <small>${c.count}</small></span><b>${E(c.perMonth)}</b></div>
+      <div class="cbar"><i style="width:${(c.perMonth / max * 100).toFixed(1)}%"></i></div></button>`).join('') + '</div><p class="hint">Kategorie antippen = alle Ausgaben darin</p>';
+    const rows = k.byCycle.filter(r => r.count);
+    x += `<h2>Kosten nach Zahlweise</h2><div class="card hh-card hh-tbl">` + rows.map(r => `<div class="hh-row"><span>${esc(r.name)} <small>${r.count}</small>${(H.MONTHS[r.name] || 1) > 1 ? `<em>${E(r.perKind)} je Zahlung</em>` : ''}</span><b>${E(r.perMonth)}</b></div>`).join('')
+      + `<div class="hh-row sum"><span>Gesamtkosten pro Monat</span><b>${E(k.costMonth)}</b></div><div class="hh-row sub"><span>Jahreskosten</span><b>${E(k.costYear)}</b></div></div>`;
+    if (open) {
+      const chips = (arr, k2) => arr.map(e => `<button class="mini" data-act="hh-item" data-k="${k2}" data-id="${esc(e.id)}">${esc(e.name)}</button>`).join('');
+      x += `<h2>Noch zu klären <small>${open}</small></h2><div class="card hh-card">`
+        + (k.missing.length ? `<div class="lbl">Betrag fehlt</div><div class="acts flush" style="margin:6px 0 10px">${chips(k.missing, 'costs')}</div>` : '')
+        + (k.noCycle.length ? `<div class="lbl">Zahlweise fehlt</div><div class="acts flush" style="margin:6px 0 10px">${chips(k.noCycle, 'costs')}</div>` : '')
+        + (check.length ? `<div class="lbl">Zahlungen prüfen</div><div class="acts flush" style="margin:6px 0 4px">${chips(check, 'payments')}</div>` : '') + '</div>';
+    }
+    return x;
+  }
+  function hhCostList(k) {
+    const q = st.hhQ.trim().toLowerCase();
+    let arr = st.hhFilter === 'missing' ? k.missing : st.h.costs;
+    if (q) arr = arr.filter(x => [x.name, x.category, x.cycle, x.notes].join(' ').toLowerCase().includes(q));
+    if (!arr.length) return `<p class="empty" style="margin-top:12px">${q ? 'Keine Ausgabe gefunden.' : 'Noch keine Ausgaben eingetragen.'}</p>`;
+    const byMonth = (a, b) => H.monthly(b) - H.monthly(a) || a.name.localeCompare(b.name);
+    const known = k.cats.map(c => c.name), groups = hhCats(k).map(c => [c, arr.filter(x => x.category === c.name)]);
+    groups.push([{ name: 'Ohne Kategorie', consumer: false }, arr.filter(x => !known.includes(x.category))]);
+    return (q ? `<h3>Treffer · ${arr.length} · ${E(arr.reduce((s, x) => s + H.monthly(x), 0))} pro Monat</h3>` : '') + groups.filter(([, l]) => l.length).map(([c, l]) =>
+      `<section data-cat="${esc(c.name)}"><h3 class="hh-cat" style="--cc:${hhCol(c.name)}"><span><i></i>${esc(c.name)} · ${l.length}${c.consumer ? ' <em>Konsumkonto</em>' : ''}</span><span>${E(l.reduce((s, x) => s + H.monthly(x), 0))} mtl.</span></h3>
+      <div class="list">${l.sort(byMonth).map(hhCostItem).join('')}</div></section>`).join('');
+  }
+  function hhCosts(k) {
+    if (st.hhFilter === 'missing' && !k.missing.length) st.hhFilter = 'all';
+    return `<div class="sumbar"><div><span>pro Monat</span><b>${E(k.costMonth)}</b></div><div><span>pro Jahr</span><b>${E(k.costYear)}</b></div><div><span>Posten</span><b>${st.h.costs.length}</b></div></div>
+      <input class="search" type="search" id="hq" placeholder="Ausgabe suchen …" value="${esc(st.hhQ)}" autocomplete="off">
+      ${k.missing.length ? `<div class="chips"><button data-act="hh-filter" data-v="all" class="${st.hhFilter === 'all' ? 'on' : ''}">Alle</button><button data-act="hh-filter" data-v="missing" class="${st.hhFilter === 'missing' ? 'on' : ''}">Betrag fehlt · ${k.missing.length}</button></div>` : ''}
+      <div id="hhlist">${hhCostList(k)}</div><p class="hint">Sortiert nach Monatsanteil, größte zuerst · Eintrag antippen = Details</p>`;
+  }
+  function hhIncome(k) {
+    const arr = st.h.income.slice().sort((a, b) => H.monthly(b) - H.monthly(a));
+    return `<div class="sumbar"><div><span>pro Monat</span><b>${E(k.incomeMonth)}</b></div><div><span>pro Jahr</span><b>${E(k.incomeMonth * 12)}</b></div><div><span>Saldo mtl.</span><b class="${k.balance < 0 ? 'red' : 'ok'}">${E(k.balance, true)}</b></div></div>`
+      + (arr.length ? '<h3>Einkommen · ' + arr.length + '</h3>' + list(arr, x => { const m = H.monthly(x);
+        return `<div class="item tap" data-act="hh-item" data-k="income" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${esc(x.kind)}${x.cycle !== 'monatlich' ? ' · ' + esc(x.cycle) + ' · ' + E(H.num(x.amount)) : ''}</div>${x.notes ? `<div class="note clamp1">${esc(x.notes)}</div>` : ''}</div>${hhAmt(E(m), 'mtl.', m ? '' : 'zero')}</div>`; })
+        : '<p class="empty" style="margin-top:12px">Noch keine Einnahmen eingetragen.</p>');
+  }
+  function hhAssets(k) {
+    let x = `<div class="card hh-card hh-net"><div class="hh-row"><span>Vermögen</span><b>${E(k.assetsPlus)}</b></div><div class="hh-row"><span>− Schulden</span><b class="red">${E(k.debts)}</b></div>
+      <div class="hh-row sum"><span>= Nettovermögen</span><b class="hh-big">${E(k.net)}</b></div>${k.claims ? `<div class="hh-row sub"><span>zusätzlich wird dir geschuldet</span><b>${E(k.claims)}</b></div>` : ''}</div>`;
+    for (const [g, name, art] of H.ASSET_GROUPS) {
+      const arr = st.h.assets.filter(a => a.group === g); if (!arr.length) continue;
+      x += `<h3 class="${art === 'minus' ? 'red' : ''}"><span>${esc(name)}</span><span>${E(k.groups[g])}</span></h3>` + list(arr, a =>
+        `<div class="item tap" data-act="hh-item" data-k="assets" data-id="${esc(a.id)}"><div class="body"><div class="tx">${esc(a.name)}</div>${a.notes ? `<div class="note clamp1">${esc(a.notes)}</div>` : ''}</div>${hhAmt(E(H.num(a.amount)), '', H.num(a.amount) ? '' : 'zero')}</div>`);
+    }
+    return x;
+  }
+  function hhPayments(k) {
+    const open = hhOpenPays(), check = hhCheckPays(), rest = open.filter(p => !check.includes(p));
+    const dated = rest.filter(p => !p.monthly).sort((a, b) => a.date.localeCompare(b.date)), monthly = rest.filter(p => p.monthly);
+    const plan = hhPlan(365), done = st.h.payments.filter(p => p.done).sort((a, b) => b.updatedAt - a.updatedAt);
+    let x = `<div class="sumbar"><div><span>offen insgesamt</span><b>${E(k.paymentsOpen)}</b></div><div><span>offene Posten</span><b>${open.length}</b></div></div>`;
+    x += sec('Zu prüfen · ' + check.length, list(check, hhPayItem), 'gold') + sec('Demnächst · ' + dated.length, list(dated, hhPayItem), 'hl') + sec('Monatlich · ' + monthly.length, list(monthly, hhPayItem));
+    x += sec('Aus dem Haushaltsplan · ' + plan.length, list(plan, hhPlanItem), '', '<small style="text-transform:none;letter-spacing:0;font-weight:600">nächste Fälligkeit, 12 Monate</small>');
+    if (!open.length && !plan.length) x += '<p class="empty" style="margin-top:12px">Keine anstehenden Zahlungen.</p>';
+    if (done.length) x += `<details class="grp"><summary><i style="background:var(--dim)"></i>Bezahlt<small>${done.length}</small></summary><div class="list" style="padding:0 8px 8px">${done.map(hhPayItem).join('')}</div></details>`;
+    return x;
+  }
+  function viewHaushalt() {
+    if (!st.h) return '<p class="empty" style="margin-top:12px">Haushaltsdatei (haushalt-daten.json) nicht gefunden.</p>';
+    const k = H.calc(st.h), n = { costs: st.h.costs.length, income: st.h.income.length, payments: hhOpenPays().length };
+    const body = { overview: hhOverview, costs: hhCosts, income: hhIncome, assets: hhAssets, payments: hhPayments }[st.hhView] || hhOverview;
+    return `<div class="chips hh-tabs">${HH_VIEWS.map(([v, t]) => `<button data-act="hh-view" data-v="${v}" class="${st.hhView === v ? 'on' : ''}">${t}${n[v] ? ` <small>${n[v]}</small>` : ''}</button>`).join('')}</div>`
+      + body(k) + '<p class="hint" style="text-align:center;margin-top:18px">Nur zum Ansehen · ändern im Cockpit am PC oder über Claude</p>';
+  }
+  /* Detailblatt eines Eintrags (nur lesen) */
+  function hhSheet(kind, id) {
+    const x = st.h && (st.h[kind] || []).find(e => e.id === id); if (!x) return;
+    const a = H.num(x.amount), rows = [];
+    if (kind === 'costs') {
+      const due = H.nextDue(x);
+      rows.push(['Betrag je Zahlung', a ? E(a) : '<span class="red">fehlt</span>'], ['Zahlweise', x.cycle ? esc(x.cycle) : '<span class="gold">fehlt</span>'], ['Monatsanteil', E(H.monthly(x))],
+        ['Im Jahr', E(H.monthly(x) * 12)], ['Kategorie', esc(x.category || '–') + (st.h.settings.consumerCats.includes(x.category) ? ' · Konsumkonto' : '')], ['Nächste Zahlung', due ? esc(deDate(due)) + ' ' + due.slice(0, 4) : '–']);
+    } else if (kind === 'income') rows.push(['Betrag je Zahlung', E(a)], ['Zahlweise', esc(x.cycle)], ['Monatsanteil', E(H.monthly(x))], ['Art', esc(x.kind)]);
+    else if (kind === 'assets') rows.push(['Betrag', E(a)], ['Bereich', esc((H.ASSET_GROUPS.find(g => g[0] === x.group) || [])[1] || x.group)]);
+    else rows.push(['Betrag', E(a)], ['Fällig', x.monthly ? 'monatlich' : x.date ? esc(deDate(x.date)) + ' ' + x.date.slice(0, 4) : '<span class="gold">Datum fehlt</span>'], ['Stand', x.done ? 'bezahlt' : x.check ? '<span class="gold">noch prüfen</span>' : 'offen']);
+    const T = { costs: 'Ausgabe', income: 'Einnahme', assets: 'Vermögen', payments: 'Zahlung' }[kind];
+    sheet(`<h2>${esc(x.name)}</h2><p class="meta">${T}</p><div class="card hh-card hh-tbl">${rows.map(([l, v]) => `<div class="hh-row"><span>${l}</span><b>${v}</b></div>`).join('')}</div>
+      ${x.notes ? `<h3>Notiz</h3><p class="note" style="color:var(--mute);font-size:14px;margin:0">${esc(x.notes)}</p>` : ''}
+      <p class="hint">Ändern im Cockpit am PC oder über Claude.</p><div class="actions"><button class="btn" data-close>Schließen</button></div>`);
+  }
+
   function viewMehr() {
     let h = '';
     const zoom = zoomHtml(); if (zoom) h += `<h2>Zoom-Räume</h2>${zoom}`;
     const groups = (st.c.groups || []).map(g => [g, (g.links || []).filter(l => /^https?:\/\//.test(l.url || ''))]).filter(([, ls]) => ls.length);
     if (groups.length) h += '<h2>Links aus dem Cockpit</h2>' + groups.map(([g, ls]) => `<details class="grp" style="--gc:${esc(/^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#2ec5ff')}"><summary><i></i>${esc(g.name)}<small>${ls.length}</small></summary>
       <div class="links">${ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.name)}</span>${I.ext}</a>`).join('')}</div></details>`).join('');
-    if (st.h) {
-      const k = H.calc(st.h);
-      const pays = st.h.payments.filter(p => !p.done).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999')).slice(0, 6);
-      h += `<h2>Haushalt</h2><div class="kpis">
-        <div class="kpi"><span>Einnahmen / Monat</span><b>${euro(k.incomeMonth)}</b></div><div class="kpi"><span>Kosten / Monat</span><b>${euro(k.costMonth)}</b></div>
-        <div class="kpi"><span>Überschuss / Monat</span><b class="${k.balance < 0 ? 'red' : 'ok'}">${euro(k.balance)}</b></div><div class="kpi"><span>Nettovermögen</span><b>${euro(k.net)}</b></div>
-        <div class="kpi"><span>Liquide</span><b class="${k.liquid < k.reserve ? 'red' : 'ok'}">${euro(k.liquid)}</b></div><div class="kpi"><span>Notfallrücklage (Ziel)</span><b>${euro(k.reserve)}</b></div></div>
-        ${pays.length ? '<h3>Anstehende Zahlungen</h3><div class="list">' + pays.map(p => `<div class="item"><div class="body"><div class="tx">${esc(p.name)} · ${euro(H.num(p.amount))}</div><div class="meta">${p.date ? esc(when(p.date)) : 'Datum offen'}${p.notes ? ' · ' + esc(p.notes) : ''}</div></div></div>`).join('') + '</div>' : ''}
-        <p class="hint">Ändern im Cockpit am PC oder über Claude.</p>`;
-    }
     h += `<h2>App</h2><div class="links">${CFG.chatUrl ? `<a href="${esc(CFG.chatUrl)}" target="_blank" rel="noopener"><span>Claude-Chat öffnen</span>${I.ext}</a>` : ''}
       <a href="#" data-act="logout"><span>Abmelden</span></a></div>
       <p class="foot">Stand ${st.loadedAt ? esc(new Date(st.loadedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) : '–'} · Nach unten ziehen = aktualisieren</p>`;
@@ -584,7 +703,7 @@
   }
   function render() {
     if (!st.c) return;
-    const views = { heute: viewHeute, todos: viewTodos, leads: viewLeads, ziele: viewZiele, mehr: viewMehr };
+    const views = { heute: viewHeute, todos: viewTodos, leads: viewLeads, ziele: viewZiele, haushalt: viewHaushalt, mehr: viewMehr };
     renderHead();
     $('#main').innerHTML = (D.LOKAL ? '<p class="testmode">Testmodus: Daten vom PC, Änderungen werden nicht gespeichert.</p>' : '') + views[st.tab]();
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
@@ -593,6 +712,9 @@
     $('#tabs').hidden = false; $('#fab').hidden = !['heute', 'todos', 'leads'].includes(st.tab);
     $('#fab').setAttribute('aria-label', st.tab === 'leads' ? 'Neuer Kontakt' : 'Neues To-do');
     const q = $('#lq'); if (q) q.oninput = () => { st.leadQ = q.value; $('#leadlist').innerHTML = leadListHtml(); };
+    const ht = $('.hh-tabs'), hon = ht && ht.querySelector('.on'); // gewählten Haushalt-Reiter sichtbar halten
+    if (hon) ht.scrollLeft += hon.getBoundingClientRect().left - ht.getBoundingClientRect().left - (ht.clientWidth - hon.offsetWidth) / 2;
+    const hq = $('#hq'); if (hq) hq.oninput = () => { st.hhQ = hq.value; $('#hhlist').innerHTML = hhCostList(H.calc(st.h)); };
   }
   function goTab(t, anchor) {
     $('#toast').hidden = true; st.tab = t; localStorage.setItem('tk-handy-tab', t); render();
@@ -635,6 +757,11 @@
     else if (act === 'tf') { st.todoFilter = a.dataset.v; render(); }
     else if (act === 'lv') { st.leadView = a.dataset.v; st.leadQ = ''; st.leadStage = ''; render(); }
     else if (act === 'lstage') { st.leadStage = st.leadStage === a.dataset.v ? '' : a.dataset.v; render(); }
+    else if (act === 'hh-view') { st.hhView = a.dataset.v; st.hhQ = ''; st.hhFilter = 'all'; render(); scrollTo(0, 0); }
+    else if (act === 'hh-filter') { st.hhFilter = a.dataset.v; render(); }
+    else if (act === 'hh-item') hhSheet(a.dataset.k, a.dataset.id);
+    else if (act === 'hh-cat') { st.hhView = 'costs'; st.hhQ = ''; st.hhFilter = 'all'; render();
+      const s = [...document.querySelectorAll('#hhlist [data-cat]')].find(x => x.dataset.cat === a.dataset.v); if (s) s.scrollIntoView({ block: 'start' }); }
     else if (act === 'sub') subToggle(a.dataset.id);
     else if (act === 'subval') subValForm(a.dataset.id);
     else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); st.c = null; showLogin(); } }
