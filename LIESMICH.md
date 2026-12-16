@@ -13,6 +13,9 @@ Kann (überarbeitet 16.12.2026):
   Erledigt → nächster Schritt, Verschieben (Morgen/+3/+7), Termin eintragen/ändern/ausgefallen, Termin hat stattgefunden
   (T1-Weg, T2 → T3 oder T2+, T3 → Service mit Wiedervorlage), Kontakt gehabt (+ nächster Schritt bzw. Wiedervorlage),
   Notiz, Inaktiv/Reaktivieren, neuer Kontakt (Plus-Knopf). Gleiche Logik wie am PC (`lib/leads-rechnen.js`).
+- **Partner-Pipeline** (Leads › Umschalter „Partner“, seit 16.12.2026): Heute, Pipeline nach Stufen, Team (im Team / direkt /
+  OWE im Halbjahr), Inaktiv mit Absagen, Suche. Detailblatt mit „Stufe erledigt → nächste“, Termin, Prüfpunkte abhaken,
+  nächster Schritt, Kontakt, Notiz, Inaktiv; neuer Partner-Kontakt über das Plus. Logik: `lib/partner-rechnen.js`.
 - **Ziele:** Etappenziel-Countdown, Wochenziele, Ziele mit Fortschritt; Teilziele abhaken bzw. Wert eintragen.
 - **Haushalt (nur lesen, seit 16.12.2026):** eigener Reiter mit Übersicht (Einnahmen, Ausgaben, Saldo, Nettovermögen,
   Notfallrücklage mit Fortschritt, Konsumkonto-Übertrag, demnächst fällige Zahlungen, Kosten nach Kategorie und nach

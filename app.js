@@ -1,17 +1,18 @@
 /* Handy-Cockpit: Ansichten und Bedienung. Daten liest/schreibt daten.js (OneDrive), Logik kommt aus lib/ (wie im Cockpit).
-   Aufbau: Heute (Überblick + Fälliges) · To-dos · Leads (bearbeitbar wie am PC) · Ziele · Haushalt (nur lesen) · Mehr (Zoom, Links).
+   Aufbau: Heute (Überblick + Fälliges) · To-dos · Leads (Kunden und Partner-Pipeline, bearbeitbar wie am PC) · Ziele · Haushalt (nur lesen) · Mehr (Zoom, Links).
    Der letzte Stand liegt im Handy-Speicher (tk-handy-cache), damit die App sofort etwas zeigt und dann nachlädt. */
 (function () {
   'use strict';
-  const R = window.Rhythmus, L = window.Leads, H = window.Haushalt, D = window.Daten, CFG = window.HANDY_CONFIG || {};
+  const R = window.Rhythmus, L = window.Leads, P = window.Partner, H = window.Haushalt, D = window.Daten, CFG = window.HANDY_CONFIG || {};
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const FILES = { c: 'cockpit-daten.json', l: 'leadbase-daten.json', h: 'haushalt-daten.json' };
+  const FILES = { c: 'cockpit-daten.json', l: 'leadbase-daten.json', h: 'haushalt-daten.json', p: 'partner-daten.json' };
   const CACHE = 'tk-handy-cache';
   const TABS = ['heute', 'todos', 'leads', 'ziele', 'haushalt', 'mehr'];
   const TITLES = { heute: 'Heute', todos: 'To-dos', leads: 'Leads', ziele: 'Ziele', haushalt: 'Haushalt', mehr: 'Mehr' };
   const st = { tab: TABS.includes(localStorage.getItem('tk-handy-tab')) ? localStorage.getItem('tk-handy-tab') : 'heute',
-    c: null, l: null, h: null, loadedAt: 0, busy: false, err: false, todoView: 'offen', todoFilter: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
+    c: null, l: null, h: null, p: null, loadedAt: 0, busy: false, err: false, todoView: 'offen', todoFilter: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
+    leadMode: localStorage.getItem('tk-handy-leadmode') === 'partner' ? 'partner' : 'kunden', pView: 'heute', pStage: '', pQ: '',
     hhView: 'overview', hhFilter: 'all', hhQ: '' };
   const PRIO = { 1: 'hoch', 2: 'mittel', 3: 'niedrig' };
   const TAG = { potenzial: 'Pot.', gespraech: 'Gespr.', t0: 'T0', t1: 'T1', t2: 'T2', t3: 'T3', service: 'Service', absage: 'Absage' };
@@ -48,18 +49,18 @@
   }
 
   /* ---------- Laden, Zwischenspeicher, Speichern ---------- */
-  function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ c: st.c, l: st.l, h: st.h, at: st.loadedAt })); } catch (e) { /* Speicher voll: dann eben ohne */ } }
+  function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ c: st.c, l: st.l, h: st.h, p: st.p, at: st.loadedAt })); } catch (e) { /* Speicher voll: dann eben ohne */ } }
   function loadCache() {
-    try { const x = JSON.parse(localStorage.getItem(CACHE)); if (!x || !x.c) return false; st.c = x.c; st.l = x.l; st.h = x.h; st.loadedAt = x.at || 0; return true; } catch (e) { return false; }
+    try { const x = JSON.parse(localStorage.getItem(CACHE)); if (!x || !x.c) return false; st.c = x.c; st.l = x.l; st.h = x.h; st.p = x.p || null; st.loadedAt = x.at || 0; return true; } catch (e) { return false; }
   }
   async function loadAll(quiet) {
     if (st.busy) return;
     st.busy = true; $('#reload').classList.add('spin');
     try {
-      const [c, l, h] = await Promise.all([D.load(FILES.c), D.load(FILES.l).catch(() => null), D.load(FILES.h).catch(() => null)]);
+      const [c, l, h, p] = await Promise.all([D.load(FILES.c), D.load(FILES.l).catch(() => null), D.load(FILES.h).catch(() => null), D.load(FILES.p).catch(() => null)]);
       if (!c) throw new Error('Die Datei cockpit-daten.json wurde im OneDrive nicht gefunden.');
       st.c = c.data; st.c.todos = st.c.todos || []; st.c.routines = st.c.routines || [];
-      st.l = l ? L.normalize(l.data) : null; st.h = h ? H.normalize(h.data) : null; st.loadedAt = Date.now(); st.err = false;
+      st.l = l ? L.normalize(l.data) : null; st.h = h ? H.normalize(h.data) : null; st.p = p ? P.normalize(p.data) : null; st.loadedAt = Date.now(); st.err = false;
       if (!D.LOKAL) saveCache();
       render();
     } catch (e) {
@@ -70,12 +71,12 @@
   }
   /* Ändern: sofort anzeigen, dann im OneDrive speichern (dort frisch geladen und nur die eine Änderung angewendet). */
   async function apply(file, mutate, msg, undo) {
-    const key = file === FILES.c ? 'c' : file === FILES.l ? 'l' : 'h';
+    const key = file === FILES.c ? 'c' : file === FILES.l ? 'l' : file === FILES.p ? 'p' : 'h';
     if (!st[key]) return toast('Datei nicht geladen.', null, true);
     mutate(st[key]); render();
     try {
       const r = await D.change(file, mutate);
-      if (r.data) st[key] = key === 'l' ? L.normalize(r.data) : key === 'h' ? H.normalize(r.data) : r.data;
+      if (r.data) st[key] = key === 'l' ? L.normalize(r.data) : key === 'p' ? P.normalize(r.data) : key === 'h' ? H.normalize(r.data) : r.data;
       if (!r.lokal) { st.err = false; saveCache(); }
       render();
       if (msg) toast(r.lokal ? msg + ' (Testmodus, nicht gespeichert)' : msg, undo);
@@ -444,8 +445,8 @@
     return z.length ? `<div class="zoom">${z.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${I.video}${esc(x.name)}</a>`).join('')}</div>` : '';
   }
   function counts() {
-    const g = groupTodos(openTodos()), lc = st.l ? L.calc(st.l, today()) : null, hs = habits(), w = habitWeek();
-    return { g, lc, todo: g.over.length + g.today.length, over: g.over.length, lead: lc ? lc.agenda.length : 0, backlog: lc ? lc.backlog.length : 0,
+    const g = groupTodos(openTodos()), lc = st.l ? L.calc(st.l, today()) : null, pc = st.p ? P.calc(st.p, today()) : null, hs = habits(), w = habitWeek();
+    return { g, lc, pc, todo: g.over.length + g.today.length, over: g.over.length, lead: (lc ? lc.agenda.length : 0) + (pc ? pc.agenda.length : 0), backlog: lc ? lc.backlog.length : 0,
       rout: openRoutines().length, hDone: hs.reduce((a, h) => a + Math.min(Number(w[h.id]) || 0, Number(h.goal) || 1), 0), hGoal: hs.reduce((a, h) => a + (Number(h.goal) || 1), 0) };
   }
   function viewHeute() {
@@ -463,6 +464,7 @@
     h += `<h2>Fällig</h2>`;
     if (nothing) h += '<div class="okmsg">Heute ist nichts mehr fällig ✓</div>';
     h += sec('Leads', more('ag', k.lc ? k.lc.agenda : [], agendaItem, 4), 'hl');
+    h += sec('Partner', more('pag', k.pc ? k.pc.agenda : [], pAgendaItem, 3), 'hl');
     h += sec('To-dos überfällig', more('ov', k.g.over, todoShort, 4), 'red', k.over > 1 ? '<button class="lnk" data-act="over-today">Alle auf heute</button>' : '');
     h += sec('To-dos heute', more('td', k.g.today, todoShort, 5), 'hl');
     if (k.backlog) h += `<h3>Rückstau <button class="lnk" data-act="go-backlog">${k.backlog} ohne nächsten Schritt ›</button></h3>`;
@@ -516,10 +518,11 @@
     return (sec('Inaktiv · meldet sich gerade nicht', list(ina, leadItem)) + sec('Absagen', list(abs, leadItem))) || '<p class="empty" style="margin-top:12px">Keine inaktiven Kontakte.</p>';
   }
   function viewLeads() {
-    if (!st.l) return '<p class="empty">LeadBase-Datei nicht gefunden.</p>';
+    if (st.leadMode === 'partner') return modeSwitch() + viewPartner();
+    if (!st.l) return modeSwitch() + '<p class="empty">LeadBase-Datei nicht gefunden.</p>';
     const lc = L.calc(st.l, today());
     const n = { heute: lc.agenda.length + lc.backlog.length, pipeline: lc.active, service: st.l.leads.filter(l => l.stage === 'service').length, inaktiv: lc.inactive.length };
-    return `<input class="search" type="search" id="lq" placeholder="Kontakt suchen …" value="${esc(st.leadQ)}" autocomplete="off">
+    return modeSwitch() + `<input class="search" type="search" id="lq" placeholder="Kontakt suchen …" value="${esc(st.leadQ)}" autocomplete="off">
       <div class="seg">${[['heute', 'Heute'], ['pipeline', 'Pipeline'], ['service', 'Service'], ['inaktiv', 'Inaktiv']].map(([k, t]) => `<button data-act="lv" data-v="${k}" class="${st.leadView === k ? 'on' : ''}">${t}${n[k] ? ` <small>${n[k]}</small>` : ''}</button>`).join('')}</div>
       <div id="leadlist">${leadListHtml()}</div>`;
   }
@@ -710,7 +713,8 @@
     const k = counts();
     $('[data-dot="todos"]').textContent = k.todo || ''; $('[data-dot="leads"]').textContent = k.lead || '';
     $('#tabs').hidden = false; $('#fab').hidden = !['heute', 'todos', 'leads'].includes(st.tab);
-    $('#fab').setAttribute('aria-label', st.tab === 'leads' ? 'Neuer Kontakt' : 'Neues To-do');
+    $('#fab').setAttribute('aria-label', st.tab === 'leads' ? (st.leadMode === 'partner' ? 'Neuer Partner-Kontakt' : 'Neuer Kontakt') : 'Neues To-do');
+    const pq = $('#pq'); if (pq) pq.oninput = () => { st.pQ = pq.value; $('#plist').innerHTML = partnerListHtml(); };
     const q = $('#lq'); if (q) q.oninput = () => { st.leadQ = q.value; $('#leadlist').innerHTML = leadListHtml(); };
     const ht = $('.hh-tabs'), hon = ht && ht.querySelector('.on'); // gewählten Haushalt-Reiter sichtbar halten
     if (hon) ht.scrollLeft += hon.getBoundingClientRect().left - ht.getBoundingClientRect().left - (ht.clientWidth - hon.offsetWidth) / 2;
@@ -728,6 +732,210 @@
     $('#login').onclick = () => D.login().catch(e => showLogin(e.message));
   }
 
+  /* ---------- Partner-Pipeline (Partneraufbau): gleiche Logik wie am PC (lib/partner-rechnen.js) ---------- */
+  const PS = () => P.ctx(st.p);
+  const partner = id => st.p && st.p.people.find(x => x.id === id);
+  const PTAG = { kontakt: 'Kontakt', kennenlernen: 'Kennenl.', kickoff: 'Kick-off', owe: 'OWE', onboarding: 'Onboard.', ausbildung: 'Ausbild.', aktiv: 'Aktiv', absage: 'Absage' };
+  const ptag = k => PTAG[k] || PS().short(k);
+  /* Eine Person ändern: Datei normalisieren, Änderung anwenden, updatedAt setzen (Cockpit führt je Person nach updatedAt zusammen) */
+  function partnerDo(id, fn, msg) {
+    apply(FILES.p, d => {
+      const n = P.normalize(d), S = P.ctx(n), p = n.people.find(x => x.id === id); if (!p) return false;
+      if (fn(p, S) === false) return false;
+      p.updatedAt = Date.now(); d.version = 1; d.people = n.people; d.removed = n.removed;
+    }, msg);
+  }
+  const pInPipe = p => PS().pipe.includes(p.stage);
+  function pSilent(p) { const s = P.silentDays(p); return s == null ? '' : s === 0 ? 'heute Kontakt' : s === 1 ? 'gestern Kontakt' : `${s} Tage still`; }
+  function pLine(p) {
+    const T = today();
+    if (p.date) return `<div class="next${p.date < T ? ' red' : p.date === T ? ' cy' : ''}">Termin ${esc(PS().short(p.stage))}: ${esc(when(p.date))}${p.time ? ' ' + esc(p.time) : ''}${p.date < T ? ' – erledigt?' : ''}</div>`;
+    if (p.next.text) {
+      const c = p.next.date && p.next.date < T ? ' red' : p.next.date === T ? ' cy' : '';
+      return `<div class="next${c}">→ ${esc(p.next.text)}${p.next.date ? ' · ' + esc(when(p.next.date)) + (p.next.time ? ' ' + esc(p.next.time) : '') : ''}</div>`;
+    }
+    if (pInPipe(p) && p.stage !== PS().first && !p.inactive) return '<div class="next none">kein nächster Schritt</div>';
+    return '';
+  }
+  function pChecksTxt(p) { const c = (PS().by[p.stage] || {}).checks || []; return c.length ? `${c.filter(k => p.checks[k]).length}/${c.length} Punkte` : ''; }
+  const pItem = p => {
+    const meta = [p.source, p.under ? 'unter ' + p.under : '', pChecksTxt(p), pInPipe(p) ? pSilent(p) : ''].filter(Boolean);
+    return `<div class="item tap" data-pid="${esc(p.id)}" data-act="p-open"><span class="tag${pInPipe(p) ? '' : ' grey'}">${esc(ptag(p.stage))}</span>
+      <div class="body"><div class="tx">${esc(p.name)}</div>${pLine(p)}${meta.length ? `<div class="meta">${meta.map(esc).join(' · ')}</div>` : ''}</div></div>`;
+  };
+  const pPostBtns = '<button class="mini" data-act="p-post" data-d="1">Morgen</button><button class="mini" data-act="p-post" data-d="3">+3</button><button class="mini" data-act="p-post" data-d="7">+7</button>';
+  function pAgendaItem(it) {
+    const p = it.p;
+    const w = it.overdue ? `<span class="red">${it.kind === 'meeting' ? 'war ' : 'überfällig · '}${esc(when(it.date))}</span>` : `<span class="cy">heute${it.time ? ' ' + esc(it.time) : ''}</span>`;
+    const acts = it.kind === 'step' ? `<button class="mini main" data-act="p-done">✓ Erledigt</button>${pPostBtns}`
+      : `${pInPipe(p) ? '<button class="mini main" data-act="p-adv">Erledigt, weiter</button>' : ''}<button class="mini" data-act="p-meet">Neuer Termin</button>`;
+    return `<div class="item wrap" data-pid="${esc(p.id)}"><span class="tag">${esc(ptag(p.stage))}</span>
+      <div class="body tap" data-act="p-open"><div class="tx">${esc(p.name)}</div><div class="meta">${w} · ${esc(it.text)}</div></div><div class="acts">${acts}</div></div>`;
+  }
+  const pBacklogItem = p => `<div class="item wrap" data-pid="${esc(p.id)}"><span class="tag">${esc(ptag(p.stage))}</span>
+    <div class="body tap" data-act="p-open"><div class="tx">${esc(p.name)}</div><div class="meta">${esc(pSilent(p) || 'noch kein Kontakt')}${p.info ? ' · ' + esc(p.info) : ''}</div></div>
+    <div class="acts"><button class="mini main" data-act="p-step">Nächsten Schritt planen</button><button class="mini warn" data-act="p-inactive">Inaktiv</button></div></div>`;
+
+  function pSheet(id) {
+    const p = partner(id); if (!p) return;
+    const S = PS(), T = today(), checks = (S.by[p.stage] || {}).checks || [], i = S.pipe.indexOf(p.stage), nx = i >= 0 ? (S.pipe[i + 1] || S.goal) : '';
+    const log = p.log.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.ts || 0) - (a.ts || 0)).slice(0, 20);
+    const head = [S.name(p.stage), p.source, p.under ? 'unter ' + p.under : (S.by[p.stage] || {}).team ? 'direkt' : ''].filter(Boolean);
+    const lc = P.lastContact(p);
+    sheet(`<div data-pid="${esc(p.id)}"><h2>${esc(p.name)}</h2><p class="meta">${head.map(esc).join(' · ')}</p>
+      ${p.inactive ? `<div class="banner"><span>Inaktiv seit ${esc(when(p.inactiveSince))}${p.inactiveReason ? ' · ' + esc(p.inactiveReason) : ''}</span><button class="mini" data-act="p-wake">Reaktivieren</button></div>` : ''}
+      ${p.stage === 'absage' ? `<div class="banner"><span>Absage${p.lostReason ? ': ' + esc(p.lostReason) : ''}</span><button class="mini" data-act="p-revive">Reaktivieren</button></div>` : ''}
+      ${nx ? `<div class="acts flush" style="margin-top:12px"><button class="mini main" data-act="p-adv" style="flex:1">${esc(S.short(p.stage))} erledigt → ${esc(S.name(nx))}</button></div>` : ''}
+      ${p.stage !== 'absage' ? `<div class="card"><div class="lbl">Termin ${esc(S.short(p.stage))}</div>
+        <div class="big${p.date && p.date < T ? ' red' : ''}">${p.date ? esc(deDate(p.date)) + (p.time ? ' · ' + esc(p.time) : '') : '<span class="meta">kein Termin</span>'}</div>
+        <div class="acts"><button class="mini" data-act="p-meet">${p.date ? 'Ändern' : 'Termin eintragen'}</button></div></div>` : ''}
+      ${checks.length ? `<div class="card"><div class="lbl">Prüfpunkte ${esc(S.short(p.stage))}</div><ul class="subs">${checks.map((k, n) => `<li class="tap${p.checks[k] ? ' on' : ''}" data-act="p-check" data-k="${n}"><i>${p.checks[k] ? '✓' : ''}</i><span>${esc(k)}</span>${p.checks[k] ? `<span class="v">${esc(when(p.checks[k]))}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
+      ${p.stage !== 'absage' ? `<div class="card"><div class="lbl">Nächster Schritt</div>
+        ${p.next.text ? `<div class="big${p.next.date && p.next.date < T ? ' red' : ''}">${esc(p.next.text)}</div><div class="meta">${p.next.date ? esc(deDate(p.next.date)) + (p.next.time ? ' · ' + esc(p.next.time) : '') : 'ohne Datum'}</div>
+          <div class="acts"><button class="mini main" data-act="p-done">✓ Erledigt</button>${pPostBtns}<button class="mini" data-act="p-step">Ändern</button></div>`
+          : `<div class="big ${pInPipe(p) && !p.date ? 'gold' : 'meta'}">Kein nächster Schritt</div><div class="acts"><button class="mini main" data-act="p-step">Planen</button></div>`}</div>` : ''}
+      <div class="acts flush" style="margin-top:10px"><button class="mini" data-act="p-contact">Kontakt gehabt</button><button class="mini" data-act="p-note">Notiz</button>${p.stage !== 'absage' && !p.inactive ? '<button class="mini warn" data-act="p-inactive">Inaktiv</button>' : ''}</div>
+      <p class="meta" style="margin-top:10px">Letzter Kontakt: ${lc ? esc(deDate(lc)) + ' (' + esc(pSilent(p)) + ')' : 'noch keiner'}</p>
+      ${p.info ? `<h3>Kurzinfo</h3><p class="note" style="color:var(--mute);font-size:14px;margin:0">${esc(p.info)}</p>` : ''}
+      <h3>Verlauf</h3>${log.length ? '<div class="logl">' + log.map(e => `<div class="${e.kind === 'plan' ? 'plan' : ''}"><span>${esc(e.date ? e.date.slice(8, 10) + '.' + e.date.slice(5, 7) + '.' : '')}</span><p style="margin:0">${esc(e.text)}</p></div>`).join('') + '</div>' : '<p class="empty">Noch kein Verlauf.</p>'}
+      <div class="actions"><button class="btn" data-close>Schließen</button></div></div>`);
+  }
+  const pBack = id => `<button type="button" class="btn" data-pback="${esc(id)}">Zurück</button>`;
+  function pBindBack(d) { d.querySelectorAll('[data-pback]').forEach(b => { b.onclick = e => { e.preventDefault(); pSheet(b.dataset.pback); }; }); }
+  function pStepForm(id, afterDone) {
+    const p = partner(id); if (!p) return;
+    const n = afterDone ? { text: '', date: plus(3), time: '' } : p.next;
+    sheet(`<form><h2>${afterDone ? 'Erledigt ✓ – wie geht’s weiter?' : 'Nächster Schritt'}</h2><p class="meta">${esc(p.name)}${afterDone && p.next.text ? ' · ' + esc(p.next.text) : ''}</p>
+      <label class="field" style="margin-top:12px"><span>Was ist der nächste Schritt?</span><input name="text" value="${esc(n.text)}" placeholder="z. B. Kick-off ausmachen, zum OWE anmelden"></label>
+      ${qdField('Wann?', 'date', n.date)}${timeField('time', n.time)}
+      <div class="actions">${afterDone ? '<button type="button" class="btn" data-nofollow>Kein weiterer Schritt</button>' : pBack(id)}<button class="btn main">Speichern</button></div>
+      ${!afterDone && p.next.text ? '<div class="actions" style="margin-top:8px"><button type="button" class="btn danger" style="flex:1" data-rm>Schritt entfernen</button></div>' : ''}</form>`, d => {
+      pBindBack(d);
+      const f = d.querySelector('form'); setTimeout(() => f.text.focus(), 250);
+      const nf = d.querySelector('[data-nofollow]');
+      if (nf) nf.onclick = () => { d.close(); partnerDo(id, p2 => { if (!P.doneNext(p2)) return false; }, 'Erledigt ✓'); };
+      const rm = d.querySelector('[data-rm]');
+      if (rm) rm.onclick = () => { d.close(); partnerDo(id, p2 => { if (!P.setNext(p2, '')) return false; }, 'Schritt entfernt'); };
+      f.onsubmit = e => {
+        e.preventDefault(); const v = formVals(f);
+        if (!v.text && !afterDone) { f.text.focus(); return; }
+        d.close();
+        partnerDo(id, p2 => { if (afterDone) P.doneNext(p2); if (v.text) P.setNext(p2, v.text, v.date, v.time); }, afterDone ? (v.text ? 'Erledigt ✓ · nächster Schritt geplant' : 'Erledigt ✓') : 'Nächster Schritt gespeichert');
+      };
+    });
+  }
+  function pMeetForm(id) {
+    const p = partner(id); if (!p) return;
+    sheet(`<form><h2>Termin ${esc(PS().short(p.stage))}</h2><p class="meta">${esc(p.name)} · z. B. Kennenlern-Call, Kick-off, OWE, Onboarding</p>
+      <div style="margin-top:12px">${qdField('Datum', 'date', p.date, false)}</div>${timeField('time', p.time)}
+      <div class="actions">${pBack(id)}<button class="btn main">Speichern</button></div>
+      ${p.date ? '<div class="actions" style="margin-top:8px"><button type="button" class="btn danger" style="flex:1" data-rm>Termin entfernen</button></div>' : ''}</form>`, d => {
+      pBindBack(d);
+      const f = d.querySelector('form');
+      const rm = d.querySelector('[data-rm]');
+      if (rm) rm.onclick = () => { d.close(); partnerDo(id, (p2, S) => { if (!P.setDate(S, p2, '')) return false; }, 'Termin entfernt'); };
+      f.onsubmit = e => { e.preventDefault(); const v = formVals(f); if (!v.date) return; d.close(); partnerDo(id, (p2, S) => { if (!P.setDate(S, p2, v.date, v.time)) return false; }, 'Termin gespeichert'); };
+    });
+  }
+  /* Stufe erledigt → nächste Stufe; danach gleich nach dem nächsten Schritt fragen */
+  function pAdvance(id) {
+    const p = partner(id); if (!p) return;
+    const S = PS(), i = S.pipe.indexOf(p.stage); if (i < 0) return;
+    const to = S.pipe[i + 1] || S.goal;
+    dlg().close();
+    partnerDo(id, (p2, S2) => { if (!P.advance(S2, p2)) return false; }, `Jetzt: ${S.name(to)}`);
+    if (to !== S.goal) setTimeout(() => pStepForm(id, false), 350);
+  }
+  function pTextForm(id, kind) {
+    const p = partner(id); if (!p) return;
+    const contact = kind === 'contact';
+    sheet(`<form><h2>${contact ? 'Kontakt gehabt' : 'Notiz'}</h2><p class="meta">${esc(p.name)} · keine Gesundheits-, Konto- oder Steuerdaten</p>
+      <label class="field" style="margin-top:12px"><span>${contact ? 'Was war? (optional)' : 'Notiz'}</span><textarea name="text" rows="${contact ? 2 : 3}" placeholder="${contact ? 'z. B. Telefoniert, will zum nächsten OWE' : ''}"></textarea></label>
+      ${contact && p.stage !== 'absage' ? `<h3>Nächster Schritt</h3><label class="field"><span>Was ist der nächste Schritt?</span><input name="next" value="${esc(p.next.text)}" placeholder="z. B. Kick-off ausmachen"></label>${qdField('Wann?', 'date', p.next.text ? p.next.date : plus(3))}` : ''}
+      <div class="actions">${pBack(id)}<button class="btn main">Speichern</button></div></form>`, d => {
+      pBindBack(d);
+      const f = d.querySelector('form'); if (!contact) setTimeout(() => f.text.focus(), 250);
+      f.onsubmit = e => {
+        e.preventDefault(); const v = formVals(f); if (!contact && !v.text) return; d.close();
+        partnerDo(id, p2 => { if (contact) { P.contact(p2, v.text); if (v.next) P.setNext(p2, v.next, v.date, p2.next.text === v.next ? p2.next.time : ''); } else P.addLog(p2, v.text, 'note'); }, contact ? 'Kontakt vermerkt ✓' : 'Notiz gespeichert');
+      };
+    });
+  }
+  function pInactiveForm(id) {
+    const p = partner(id); if (!p) return;
+    sheet(`<form><h2>Auf inaktiv setzen?</h2><p class="meta">${esc(p.name)} verschwindet aus „Heute“ und dem Rückstau. Die Stufe bleibt, du kannst jederzeit reaktivieren.</p>
+      <label class="field" style="margin-top:12px"><span>Grund (optional)</span><input name="reason" placeholder="z. B. meldet sich nach dem Urlaub"></label>
+      <div class="actions">${pBack(id)}<button class="btn main">Inaktiv setzen</button></div></form>`, d => {
+      pBindBack(d);
+      const f = d.querySelector('form');
+      f.onsubmit = e => { e.preventDefault(); const v = formVals(f); d.close(); partnerDo(id, (p2, S) => { if (!P.setInactive(S, p2, true, v.reason)) return false; }, 'Auf inaktiv gesetzt'); };
+    });
+  }
+  function pNewForm() {
+    if (!st.p) return toast('Partner-Datei nicht geladen.', null, true);
+    const S = PS();
+    sheet(`<form><h2>Neuer Partner-Kontakt</h2>
+      <label class="field" style="margin-top:12px"><span>Name</span><input name="pname" required autocomplete="off"></label>
+      <div class="two"><label class="field"><span>Quelle</span><input name="source" list="psrcs" placeholder="z. B. LinkedIn"><datalist id="psrcs">${P.SOURCES.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
+      <label class="field"><span>Stufe</span><select name="stage">${S.stages.map(s => `<option value="${s.key}"${s.key === (S.keys.includes('kennenlernen') ? 'kennenlernen' : S.first) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div>
+      <label class="field"><span>Steht unter (leer = direkt bei dir)</span><input name="under" placeholder="z. B. Arian Thielen"></label>
+      <label class="field"><span>Kurzinfo</span><textarea name="info" rows="2" placeholder="Wie kennt ihr euch, was reizt die Person?"></textarea></label>
+      <h3>Nächster Schritt</h3><label class="field"><span>Was ist der nächste Schritt?</span><input name="next" placeholder="z. B. Kennenlern-Call ausmachen"></label>${qdField('Wann?', 'date', plus(1))}
+      <div class="actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Anlegen</button></div></form>`, d => {
+      const f = d.querySelector('form'); setTimeout(() => f.elements.pname.focus(), 250);
+      f.onsubmit = e => {
+        e.preventDefault(); const v = formVals(f); if (!v.pname) return; d.close();
+        const nid = P.uid(), n = Date.now();
+        apply(FILES.p, x => {
+          const nn = P.normalize(x), S2 = P.ctx(nn); if (nn.people.some(y => y.id === nid)) return false;
+          const p = P.normalize({ people: [{ id: nid, name: v.pname, source: v.source, stage: v.stage, under: v.under, info: v.info, createdAt: n, updatedAt: n }], stages: nn.stages }).people[0];
+          P.addLog(p, 'Angelegt' + (p.source ? ' (Quelle: ' + p.source + ')' : '') + (p.stage !== S2.first ? ' in ' + S2.name(p.stage) : ''), 'step');
+          if (v.next) P.setNext(p, v.next, v.date);
+          nn.people.push(p); x.version = 1; x.people = nn.people; x.removed = nn.removed;
+        }, 'Partner-Kontakt angelegt');
+      };
+    });
+  }
+  function partnerListHtml() {
+    const c = P.calc(st.p, today()), S = c.S, q = st.pQ.trim().toLowerCase();
+    if (q) {
+      const m = st.p.people.filter(p => [p.name, p.info, p.source, p.under, p.next.text].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+      return m.length ? '<h3>Treffer · ' + m.length + '</h3>' + list(m, pItem) : '<p class="empty" style="margin-top:12px">Niemand gefunden.</p>';
+    }
+    const v = st.pView;
+    if (v === 'heute') {
+      if (!st.p.people.length) return '<div class="okmsg" style="margin-top:12px">Noch keine Partner-Kontakte. Mit dem Plus legst du den ersten an.</div>';
+      const h = sec('Fällig', list(c.agenda, pAgendaItem), 'hl') + sec('Rückstau · ohne nächsten Schritt', list(c.backlog, pBacklogItem), 'gold') + sec('Demnächst (7 Tage)', list(c.upcoming, pItem));
+      return c.agenda.length || c.backlog.length ? h : '<div class="okmsg" style="margin-top:12px">Für heute ist alles erledigt ✓</div>' + h;
+    }
+    if (v === 'pipeline') {
+      const act = st.p.people.filter(p => p.stage !== 'absage' && !p.inactive);
+      let h = `<div class="pipe">${S.stages.map(s => `<button class="stage${st.pStage === s.key ? ' on' : ''}" data-act="pstage" data-v="${s.key}"><b>${act.filter(p => p.stage === s.key).length}</b><span>${esc(ptag(s.key))}</span></button>`).join('')}</div>`;
+      for (const s of S.stages.slice().reverse()) {
+        if (st.pStage && st.pStage !== s.key) continue;
+        const arr = act.filter(p => p.stage === s.key).sort((a, b) => (a.date || a.next.date || '9999').localeCompare(b.date || b.next.date || '9999') || a.name.localeCompare(b.name));
+        h += sec(esc(s.name) + ' · ' + arr.length, list(arr, pItem));
+      }
+      return h;
+    }
+    if (v === 'team') {
+      const keys = S.stages.filter(s => s.team).map(s => s.key), arr = st.p.people.filter(p => keys.includes(p.stage) && !p.inactive);
+      return `<div class="kpis" style="margin-top:12px"><div><b>${c.team}</b><span>im Team</span></div><div><b>${c.teamDirect}</b><span>direkt</span></div>${S.keys.includes('owe') ? `<div><b>${c.halfYear.owe}</b><span>OWE im Halbjahr</span></div>` : ''}</div>`
+        + (arr.length ? S.stages.filter(s => s.team).reverse().map(s => sec(esc(s.name), list(arr.filter(p => p.stage === s.key), pItem))).join('') : '<p class="empty">Ab dem Onboarding zählt ein Partner hier mit.</p>');
+    }
+    const h = sec('Inaktiv · meldet sich gerade nicht', list(c.inactive, pItem)) + sec('Absagen', list(c.lost, pItem));
+    return h || '<p class="empty" style="margin-top:12px">Niemand inaktiv, keine Absagen.</p>';
+  }
+  function viewPartner() {
+    if (!st.p) return '<p class="empty">Partner-Datei (partner-daten.json) nicht gefunden.</p>';
+    const c = P.calc(st.p, today());
+    const n = { heute: c.agenda.length + c.backlog.length, pipeline: c.active, team: c.team, inaktiv: c.inactive.length + c.lost.length };
+    return `<input class="search" type="search" id="pq" placeholder="Partner-Kontakt suchen …" value="${esc(st.pQ)}" autocomplete="off">
+      <div class="seg">${[['heute', 'Heute'], ['pipeline', 'Pipeline'], ['team', 'Team'], ['inaktiv', 'Inaktiv']].map(([k, t]) => `<button data-act="pv" data-v="${k}" class="${st.pView === k ? 'on' : ''}">${t}${n[k] ? ` <small>${n[k]}</small>` : ''}</button>`).join('')}</div>
+      <div id="plist">${partnerListHtml()}</div>`;
+  }
+  const modeSwitch = () => `<div class="seg mode">${[['kunden', 'Kunden'], ['partner', 'Partner']].map(([k, t]) => `<button data-act="lmode" data-v="${k}" class="${st.leadMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+
   /* ---------- Ereignisse ---------- */
   document.addEventListener('click', e => {
     const tab = e.target.closest('#tabs button');
@@ -736,7 +944,10 @@
     if (go) { const g = go.dataset.go; if (g === 'routinen') { const el = document.getElementById('routinen'); if (el) el.scrollIntoView({ behavior: 'smooth' }); } else { if (g === 'leads') { st.leadView = 'heute'; st.leadQ = ''; } if (g === 'todos') { st.todoView = 'offen'; st.todoFilter = ''; } goTab(g); } return; }
     const a = e.target.closest('[data-act]'); if (!a) return;
     const act = a.dataset.act;
-    const todo = a.closest('[data-todo]'), rt = a.closest('[data-routine]'), hb = a.closest('[data-habit]'), ld = a.closest('[data-lead]');
+    const todo = a.closest('[data-todo]'), rt = a.closest('[data-routine]'), hb = a.closest('[data-habit]'), ld = a.closest('[data-lead]'), pe = a.closest('[data-pid]');
+    const pid = pe && pe.dataset.pid;
+    const P_ACTS = { 'p-open': pSheet, 'p-done': id => pStepForm(id, true), 'p-step': id => pStepForm(id, false), 'p-meet': pMeetForm, 'p-adv': pAdvance,
+      'p-contact': id => pTextForm(id, 'contact'), 'p-note': id => pTextForm(id, 'note'), 'p-inactive': pInactiveForm };
     const lid = ld && ld.dataset.lead;
     const inSheet = !!a.closest('dialog');
     const L_ACTS = { lead: leadSheet, 'l-done': id => stepForm(id, true), 'l-step': id => stepForm(id, false), 'l-meet': meetForm, 'l-complete': completeForm,
@@ -746,6 +957,14 @@
     else if (act === 'rdone' && rt) routineDone(rt.dataset.routine);
     else if (act === 'habit' && hb) tickHabit(hb.dataset.habit, Number(a.dataset.i));
     else if (L_ACTS[act] && lid) L_ACTS[act](lid);
+    else if (P_ACTS[act] && pid) P_ACTS[act](pid);
+    else if (act === 'p-post' && pid) { if (inSheet) dlg().close(); const n = Number(a.dataset.d); partnerDo(pid, p2 => { if (!P.postpone(p2, n)) return false; }, 'Verschoben auf ' + when(plus(n))); }
+    else if (act === 'p-check' && pid) { const p = partner(pid), k = ((PS().by[p.stage] || {}).checks || [])[Number(a.dataset.k)]; if (!k) return; const on = !p.checks[k]; dlg().close(); partnerDo(pid, p2 => { if (!P.setCheck(p2, k, on)) return false; }, on ? '✓ ' + k : 'Zurückgenommen: ' + k); setTimeout(() => pSheet(pid), 300); }
+    else if (act === 'p-wake' && pid) { dlg().close(); partnerDo(pid, (p2, S) => { if (!P.setInactive(S, p2, false)) return false; }, 'Reaktiviert'); }
+    else if (act === 'p-revive' && pid) { dlg().close(); partnerDo(pid, (p2, S) => { if (!P.move(S, p2, p2.prevStage && p2.prevStage !== 'absage' && S.keys.includes(p2.prevStage) ? p2.prevStage : S.first)) return false; }, 'Reaktiviert'); }
+    else if (act === 'lmode') { st.leadMode = a.dataset.v; localStorage.setItem('tk-handy-leadmode', st.leadMode); render(); }
+    else if (act === 'pv') { st.pView = a.dataset.v; st.pQ = ''; st.pStage = ''; render(); }
+    else if (act === 'pstage') { st.pStage = st.pStage === a.dataset.v ? '' : a.dataset.v; render(); }
     else if (act === 'l-post' && lid) { if (inSheet) dlg().close(); postpone(lid, Number(a.dataset.d)); }
     else if (act === 'l-wake' && lid) { dlg().close(); leadDo(lid, l2 => { if (!L.setInactive(l2, false)) return false; }, 'Reaktiviert'); }
     else if (act === 'open-todo') todoDialog(a.dataset.id);
@@ -766,7 +985,7 @@
     else if (act === 'subval') subValForm(a.dataset.id);
     else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); st.c = null; showLogin(); } }
   });
-  $('#fab').onclick = () => st.tab === 'leads' ? newLeadForm() : todoDialog(null);
+  $('#fab').onclick = () => st.tab === 'leads' ? (st.leadMode === 'partner' ? pNewForm() : newLeadForm()) : todoDialog(null);
   if (CFG.chatUrl) { $('#chat').href = CFG.chatUrl; $('#chat').hidden = false; }
   $('#reload').onclick = () => loadAll();
   const idle = () => !document.hidden && st.c && !dlg().open && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
