@@ -20,7 +20,9 @@ Kann (überarbeitet 16.12.2026):
 - **Haushalt (nur lesen, seit 16.12.2026):** eigener Reiter mit Übersicht (Einnahmen, Ausgaben, Saldo, Nettovermögen,
   Notfallrücklage mit Fortschritt, Konsumkonto-Übertrag, demnächst fällige Zahlungen, Kosten nach Kategorie und nach
   Zahlweise, „Noch zu klären“), **Ausgaben** (alle laufenden Kosten nach Kategorie, größte zuerst, mit Zahlweise,
-  Betrag je Zahlung, Monatsanteil, nächster Fälligkeit, Suche, Filter „Betrag fehlt“), Einnahmen, Vermögen, Zahlungen.
+  Betrag je Zahlung, Monatsanteil, nächster Fälligkeit, Suche, Filter „Betrag fehlt“ / „Pausiert“ / „Nach Bedarf“;
+  pausierte Posten gedimmt und durchgestrichen, zählen nicht mit), Einnahmen, Vermögen, Zahlungen (mit Kategorie
+  verknüpfte Zahlungen zeigen die aktuelle Kategoriesumme).
   Eintrag antippen = Detailblatt. Rechnungen aus `lib/haushalt-rechnen.js` wie am PC; ändern weiter am PC oder über Claude.
 - **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat, Abmelden.
 - Zeigt beim Öffnen sofort den letzten Stand (Handy-Speicher `tk-handy-cache`, wird beim Abmelden gelöscht) und lädt

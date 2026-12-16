@@ -570,17 +570,20 @@
   /* Fälligkeiten der Kostenpunkte (nächste Zahlung im Rhythmus der Zahlweise) */
   const hhPlan = maxDays => st.h.costs.map(x => [x, H.nextDue(x)]).filter(([, d]) => d && days(today(), d) <= maxDays).sort((a, b) => a[1].localeCompare(b[1]));
 
+  const hhPauseTx = x => 'pausiert' + (x.pausedSince ? ' seit ' + deDate(x.pausedSince) : '') + (x.resumeAt ? ' · wieder ab ' + deDate(x.resumeAt) : '');
+  const hhEff = x => H.isPaused(x) ? 0 : H.monthly(x); // pausierte Posten zählen nicht mit
   const hhCostItem = x => {
-    const a = H.num(x.amount), m = H.monthly(x), n = H.MONTHS[x.cycle] || 0, due = H.nextDue(x);
-    const meta = [x.cycle ? esc(x.cycle) + (n > 1 && a ? ' · ' + E(a) : '') : '<span class="gold">Zahlweise fehlt</span>', a ? '' : '<span class="red">Betrag fehlt</span>', due ? 'nächste ' + hhDate(due) : ''].filter(Boolean).join(' · ');
-    return `<div class="item tap" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${meta}</div>${x.notes ? `<div class="note clamp1">${esc(x.notes)}</div>` : ''}</div>${hhAmt(E(m), 'mtl.', m ? '' : 'zero')}</div>`;
+    const a = H.num(x.amount), m = H.monthly(x), n = H.MONTHS[x.cycle] || 0, due = H.nextDue(x), pz = H.isPaused(x);
+    const meta = [pz ? `<span class="gold">${esc(hhPauseTx(x))}</span>` : '', x.cycle ? esc(x.cycle) + (n > 1 && a ? ' · ' + E(a) : '') : x.flex ? '' : '<span class="gold">Zahlweise fehlt</span>',
+      x.flex ? 'nach Bedarf' + (a ? ' · Richtwert' : '') : H.isMissing(x) ? '<span class="red">Betrag fehlt</span>' : '', due ? 'nächste ' + hhDate(due) : ''].filter(Boolean).join(' · ');
+    return `<div class="item tap${pz ? ' paused' : ''}" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${meta}</div>${x.notes ? `<div class="note clamp1">${esc(x.notes)}</div>` : ''}</div>${!m && x.flex ? hhAmt('–', 'nach Bedarf', 'zero') : hhAmt(E(m), pz ? 'pausiert' : 'mtl.', pz ? 'zero pz' : m ? '' : 'zero')}</div>`;
   };
   const hhPayItem = p => {
-    const when2 = p.monthly ? 'monatlich' : p.date ? hhDate(p.date) : '<span class="gold">Datum fehlt</span>';
+    const when2 = p.cat ? 'monatlich · Summe aus „' + esc(p.cat) + '“' : p.monthly ? 'monatlich' : p.date ? hhDate(p.date) : '<span class="gold">Datum fehlt</span>';
     return `<div class="item tap${p.done ? ' done' : ''}" data-act="hh-item" data-k="payments" data-id="${esc(p.id)}"><div class="body"><div class="tx">${esc(p.name)}</div>
-      <div class="meta">${p.done ? 'bezahlt' : when2}${p.check && !p.done ? ' · <span class="gold">prüfen</span>' : ''}</div>${p.notes ? `<div class="note clamp1">${esc(p.notes)}</div>` : ''}</div>${hhAmt(E(H.num(p.amount)))}</div>`;
+      <div class="meta">${p.done ? 'bezahlt' : when2}${p.check && !p.done ? ' · <span class="gold">prüfen</span>' : ''}</div>${p.notes ? `<div class="note clamp1">${esc(p.notes)}</div>` : ''}</div>${hhAmt(E(H.payAmount(st.h, p)))}</div>`;
   };
-  const hhPlanItem = ([x, d]) => `<div class="item tap" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${hhDate(d)} · ${esc(x.cycle)}</div></div>${hhAmt(E(H.num(x.amount)))}</div>`;
+  const hhPlanItem = ([x, d]) => `<div class="item tap" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${hhDate(d)} · ${esc(x.cycle)} · ${esc(x.category)}${H.isPaused(x) ? ' · <span class="gold">' + esc(hhPauseTx(x)) + '</span>' : ''}</div></div>${hhAmt(E(H.num(x.amount)))}</div>`;
 
   function hhOverview(k) {
     const h = st.h, pct = k.reserve ? Math.min(100, k.liquid / k.reserve * 100) : 0;
@@ -604,7 +607,8 @@
       <div class="cbar"><i style="width:${(c.perMonth / max * 100).toFixed(1)}%"></i></div></button>`).join('') + '</div><p class="hint">Kategorie antippen = alle Ausgaben darin</p>';
     const rows = k.byCycle.filter(r => r.count);
     x += `<h2>Kosten nach Zahlweise</h2><div class="card hh-card hh-tbl">` + rows.map(r => `<div class="hh-row"><span>${esc(r.name)} <small>${r.count}</small>${(H.MONTHS[r.name] || 1) > 1 ? `<em>${E(r.perKind)} je Zahlung</em>` : ''}</span><b>${E(r.perMonth)}</b></div>`).join('')
-      + `<div class="hh-row sum"><span>Gesamtkosten pro Monat</span><b>${E(k.costMonth)}</b></div><div class="hh-row sub"><span>Jahreskosten</span><b>${E(k.costYear)}</b></div></div>`;
+      + `<div class="hh-row sum"><span>Gesamtkosten pro Monat</span><b>${E(k.costMonth)}</b></div><div class="hh-row sub"><span>Jahreskosten</span><b>${E(k.costYear)}</b></div>`
+      + (k.paused.length ? `<div class="hh-row sub tap" data-act="hh-filter" data-v="paused"><span class="gold">${k.paused.length} pausiert, zählt nicht mit</span><b>${E(k.pausedMonth)}</b></div>` : '') + '</div>';
     if (open) {
       const chips = (arr, k2) => arr.map(e => `<button class="mini" data-act="hh-item" data-k="${k2}" data-id="${esc(e.id)}">${esc(e.name)}</button>`).join('');
       x += `<h2>Noch zu klären <small>${open}</small></h2><div class="card hh-card">`
@@ -616,21 +620,22 @@
   }
   function hhCostList(k) {
     const q = st.hhQ.trim().toLowerCase();
-    let arr = st.hhFilter === 'missing' ? k.missing : st.h.costs;
+    let arr = st.hhFilter === 'missing' ? k.missing : st.hhFilter === 'paused' ? k.paused : st.hhFilter === 'flex' ? k.flex : st.h.costs;
     if (q) arr = arr.filter(x => [x.name, x.category, x.cycle, x.notes].join(' ').toLowerCase().includes(q));
     if (!arr.length) return `<p class="empty" style="margin-top:12px">${q ? 'Keine Ausgabe gefunden.' : 'Noch keine Ausgaben eingetragen.'}</p>`;
-    const byMonth = (a, b) => H.monthly(b) - H.monthly(a) || a.name.localeCompare(b.name);
+    const byMonth = (a, b) => hhEff(b) - hhEff(a) || H.monthly(b) - H.monthly(a) || a.name.localeCompare(b.name);
     const known = k.cats.map(c => c.name), groups = hhCats(k).map(c => [c, arr.filter(x => x.category === c.name)]);
     groups.push([{ name: 'Ohne Kategorie', consumer: false }, arr.filter(x => !known.includes(x.category))]);
-    return (q ? `<h3>Treffer · ${arr.length} · ${E(arr.reduce((s, x) => s + H.monthly(x), 0))} pro Monat</h3>` : '') + groups.filter(([, l]) => l.length).map(([c, l]) =>
-      `<section data-cat="${esc(c.name)}"><h3 class="hh-cat" style="--cc:${hhCol(c.name)}"><span><i></i>${esc(c.name)} · ${l.length}${c.consumer ? ' <em>Konsumkonto</em>' : ''}</span><span>${E(l.reduce((s, x) => s + H.monthly(x), 0))} mtl.</span></h3>
+    return (q ? `<h3>Treffer · ${arr.length} · ${E(arr.reduce((s, x) => s + hhEff(x), 0))} pro Monat</h3>` : '') + groups.filter(([, l]) => l.length).map(([c, l]) =>
+      `<section data-cat="${esc(c.name)}"><h3 class="hh-cat" style="--cc:${hhCol(c.name)}"><span><i></i>${esc(c.name)} · ${l.length}${c.consumer ? ' <em>Konsumkonto</em>' : ''}${(c.pays || []).map(p => ' <em>Zahlung „' + esc(p.name) + '“</em>').join('')}</span><span>${E(l.reduce((s, x) => s + hhEff(x), 0))} mtl.</span></h3>
       <div class="list">${l.sort(byMonth).map(hhCostItem).join('')}</div></section>`).join('');
   }
   function hhCosts(k) {
-    if (st.hhFilter === 'missing' && !k.missing.length) st.hhFilter = 'all';
+    const fl = [['missing', 'Betrag fehlt', k.missing], ['paused', 'Pausiert', k.paused], ['flex', 'Nach Bedarf', k.flex]].filter(f => f[2].length);
+    if (st.hhFilter !== 'all' && !fl.some(f => f[0] === st.hhFilter)) st.hhFilter = 'all';
     return `<div class="sumbar"><div><span>pro Monat</span><b>${E(k.costMonth)}</b></div><div><span>pro Jahr</span><b>${E(k.costYear)}</b></div><div><span>Posten</span><b>${st.h.costs.length}</b></div></div>
       <input class="search" type="search" id="hq" placeholder="Ausgabe suchen …" value="${esc(st.hhQ)}" autocomplete="off">
-      ${k.missing.length ? `<div class="chips"><button data-act="hh-filter" data-v="all" class="${st.hhFilter === 'all' ? 'on' : ''}">Alle</button><button data-act="hh-filter" data-v="missing" class="${st.hhFilter === 'missing' ? 'on' : ''}">Betrag fehlt · ${k.missing.length}</button></div>` : ''}
+      ${fl.length ? `<div class="chips"><button data-act="hh-filter" data-v="all" class="${st.hhFilter === 'all' ? 'on' : ''}">Alle</button>${fl.map(([v, l, a]) => `<button data-act="hh-filter" data-v="${v}" class="${st.hhFilter === v ? 'on' : ''}">${l} · ${a.length}</button>`).join('')}</div>` : ''}
       <div id="hhlist">${hhCostList(k)}</div><p class="hint">Sortiert nach Monatsanteil, größte zuerst · Eintrag antippen = Details</p>`;
   }
   function hhIncome(k) {
@@ -674,11 +679,13 @@
     const a = H.num(x.amount), rows = [];
     if (kind === 'costs') {
       const due = H.nextDue(x);
-      rows.push(['Betrag je Zahlung', a ? E(a) : '<span class="red">fehlt</span>'], ['Zahlweise', x.cycle ? esc(x.cycle) : '<span class="gold">fehlt</span>'], ['Monatsanteil', E(H.monthly(x))],
+      if (H.isPaused(x)) rows.push(['Status', '<span class="gold">' + esc(hhPauseTx(x)) + '</span>']);
+      if (x.flex) rows.push(['Budget', 'nach Bedarf' + (a ? ' (Richtwert)' : '')]);
+      rows.push(['Betrag je Zahlung', a ? E(a) : x.flex ? '–' : '<span class="red">fehlt</span>'], ['Zahlweise', x.cycle ? esc(x.cycle) : '<span class="gold">fehlt</span>'], ['Monatsanteil', E(H.monthly(x))],
         ['Im Jahr', E(H.monthly(x) * 12)], ['Kategorie', esc(x.category || '–') + (st.h.settings.consumerCats.includes(x.category) ? ' · Konsumkonto' : '')], ['Nächste Zahlung', due ? esc(deDate(due)) + ' ' + due.slice(0, 4) : '–']);
     } else if (kind === 'income') rows.push(['Betrag je Zahlung', E(a)], ['Zahlweise', esc(x.cycle)], ['Monatsanteil', E(H.monthly(x))], ['Art', esc(x.kind)]);
     else if (kind === 'assets') rows.push(['Betrag', E(a)], ['Bereich', esc((H.ASSET_GROUPS.find(g => g[0] === x.group) || [])[1] || x.group)]);
-    else rows.push(['Betrag', E(a)], ['Fällig', x.monthly ? 'monatlich' : x.date ? esc(deDate(x.date)) + ' ' + x.date.slice(0, 4) : '<span class="gold">Datum fehlt</span>'], ['Stand', x.done ? 'bezahlt' : x.check ? '<span class="gold">noch prüfen</span>' : 'offen']);
+    else rows.push(['Betrag', E(H.payAmount(st.h, x)) + (x.cat ? ' <small>(Summe „' + esc(x.cat) + '“)</small>' : '')], ['Fällig', x.monthly ? 'monatlich' : x.date ? esc(deDate(x.date)) + ' ' + x.date.slice(0, 4) : '<span class="gold">Datum fehlt</span>'], ['Stand', x.done ? 'bezahlt' : x.check ? '<span class="gold">noch prüfen</span>' : 'offen']);
     const T = { costs: 'Ausgabe', income: 'Einnahme', assets: 'Vermögen', payments: 'Zahlung' }[kind];
     sheet(`<h2>${esc(x.name)}</h2><p class="meta">${T}</p><div class="card hh-card hh-tbl">${rows.map(([l, v]) => `<div class="hh-row"><span>${l}</span><b>${v}</b></div>`).join('')}</div>
       ${x.notes ? `<h3>Notiz</h3><p class="note" style="color:var(--mute);font-size:14px;margin:0">${esc(x.notes)}</p>` : ''}
@@ -977,7 +984,7 @@
     else if (act === 'lv') { st.leadView = a.dataset.v; st.leadQ = ''; st.leadStage = ''; render(); }
     else if (act === 'lstage') { st.leadStage = st.leadStage === a.dataset.v ? '' : a.dataset.v; render(); }
     else if (act === 'hh-view') { st.hhView = a.dataset.v; st.hhQ = ''; st.hhFilter = 'all'; render(); scrollTo(0, 0); }
-    else if (act === 'hh-filter') { st.hhFilter = a.dataset.v; render(); }
+    else if (act === 'hh-filter') { st.hhFilter = a.dataset.v; if (st.hhView === 'overview') { st.hhView = 'costs'; st.hhQ = ''; } render(); }
     else if (act === 'hh-item') hhSheet(a.dataset.k, a.dataset.id);
     else if (act === 'hh-cat') { st.hhView = 'costs'; st.hhQ = ''; st.hhFilter = 'all'; render();
       const s = [...document.querySelectorAll('#hhlist [data-cat]')].find(x => x.dataset.cat === a.dataset.v); if (s) s.scrollIntoView({ block: 'start' }); }

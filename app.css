@@ -234,3 +234,7 @@ textarea { min-height: 72px; resize: vertical; }
 .login p { color: var(--mute); }
 .login .btn { display: inline-block; flex: none; padding: 14px 28px; margin-top: 10px; }
 .foot { color: var(--dim); font-size: 12px; text-align: center; margin-top: 22px; }
+/* Haushalt: pausierte Ausgaben */
+.amt.pz { text-decoration: line-through; text-decoration-thickness: 1px; }
+.amt.pz small { text-decoration: none; }
+.item.paused .tx { color: var(--mute); }
