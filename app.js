@@ -1,5 +1,5 @@
 /* Handy-Cockpit: Ansichten und Bedienung. Daten liest/schreibt daten.js (OneDrive), Logik kommt aus lib/ (wie im Cockpit).
-   Aufbau: Heute (Tagesliste zum Abhaken wie am PC) · To-dos · Leads (Kunden und Partner-Pipeline, bearbeitbar wie am PC) · Ziele · Haushalt (nur lesen) · Mehr (Zoom, Links).
+   Aufbau: Heute (Tagesliste zum Abhaken wie am PC) · To-dos · Leads (Kunden und Partner-Pipeline, bearbeitbar wie am PC) · Ziele · Haushalt (ansehen, Zahlungen als bezahlt abhaken) · Mehr (Zoom, Links, Zahl am App-Symbol).
    Der letzte Stand liegt im Handy-Speicher (tk-handy-cache), damit die App sofort etwas zeigt und dann nachlädt. */
 (function () {
   'use strict';
@@ -8,9 +8,9 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const FILES = { c: 'cockpit-daten.json', l: 'leadbase-daten.json', h: 'haushalt-daten.json', p: 'partner-daten.json' };
   const CACHE = 'tk-handy-cache';
-  const TABS = ['heute', 'todos', 'leads', 'ziele', 'haushalt', 'mehr'];
   const TITLES = { heute: 'Heute', todos: 'To-dos', leads: 'Leads', ziele: 'Ziele', haushalt: 'Haushalt', mehr: 'Mehr' };
-  const st = { tab: TABS.includes(localStorage.getItem('tk-handy-tab')) ? localStorage.getItem('tk-handy-tab') : 'heute',
+  const st = { tab: 'heute', // die App öffnet immer mit Heute (Entscheidung von Tobias, 22.12.2026)
+   
     c: null, l: null, h: null, p: null, loadedAt: 0, busy: false, err: false, part: [], lost: [], todoView: 'offen', todoFilter: '', todoQ: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
     leadMode: localStorage.getItem('tk-handy-leadmode') === 'partner' ? 'partner' : 'kunden', pView: 'heute', pStage: '', pQ: '',
     hhView: 'overview', hhFilter: 'all', hhQ: '' };
@@ -606,6 +606,7 @@
       + '<div class="bar"><i style="width:' + (all ? Math.round(o.done / all * 100) : 0) + '%"></i></div><div class="hero-f"><span>' + (all ? o.done + ' von ' + all + ' geschafft' : 'Nichts geplant') + '</span>' + (left > 0 ? '<span>noch ' + left + ' Tage bis zum Etappenziel</span>' : '') + '</div></div>';
     if (st.lost.length) h += '<div class="banner"><span>Beim letzten Mal vielleicht nicht gespeichert: ' + st.lost.map(esc).join(', ') + '. Bitte kurz prüfen.</span><button class="mini" data-act="lost-ok">OK</button></div>';
 
+    if (badgeAsk()) h += '<div class="banner info"><span>Am App-Symbol zeigen, wie viel heute noch offen ist?</span><button class="mini main" data-act="badge">Ja</button><button class="mini" data-act="badge-no">Nein</button></div>';
     const zd = o.ziele.filter(z => z.done).length, allZ = o.ziele.length && zd === o.ziele.length;
     h += hCard({ title: 'Tagesziele', color: '#9b5cf6', n: o.ziele.length ? zd + ' / ' + o.ziele.length : null,
       body: (o.ziele.map(z => hRow({ ref: 'data-tag="' + esc(z.key) + '"', tick: 'tag', text: esc(z.text), plain: z.text, done: z.done, cls: 'zl' })).join('') || '<p class="hempty">' + (o.fresh ? 'Noch keine Tagesziele für heute.' : 'Heute noch nicht mit Claude abgestimmt.') + '</p>')
@@ -635,7 +636,7 @@
     h += hCard({ title: 'Routinen', color: '#2ec5ff', n: o.rout.length, body: hBody('h-rout', o.rout, rRow, o.routDone, rRow, 'Alles erledigt ✓') });
     if (habits().length) { const w = habitWeek(), g = habits().reduce((a, x) => a + (Number(x.goal) || 1), 0), n = habits().reduce((a, x) => a + Math.min(Number(w[x.id]) || 0, Number(x.goal) || 1), 0);
       h += hCard({ title: 'Wochenziele', go: 'ziele', color: '#34d399', n: n + ' / ' + g, sub: n >= g ? '<span class="ok">alle geschafft ✓</span>' : 'KW ' + isoWeek(now()).w, body: habitsHtml() }); }
-    if (o.pays.length) h += hCard({ title: 'Zahlungen', go: 'zahlungen', color: '#fb923c', n: o.pays.length, sub: 'nächste 7 Tage', body: o.pays.map(p => '<div class="hr tap" data-act="hh-item" data-k="payments" data-id="' + esc(p.id) + '"><div class="hx">' + esc(p.name) + '<small>' + hhDate(p.date) + '</small></div>' + hhAmt(E(H.payAmount(st.h, p))) + '</div>').join('') });
+    if (o.pays.length) h += hCard({ title: 'Zahlungen', go: 'zahlungen', color: '#fb923c', n: o.pays.length, sub: 'nächste 7 Tage', body: o.pays.map(p => hRow({ ref: 'data-id="' + esc(p.id) + '" data-k="payments"', tick: 'pay', tap: 'hh-item', text: esc(p.name) + ' <i>' + E(H.payAmount(st.h, p)) + '</i>', plain: p.name + ' bezahlt', end: hhDate(p.date) })).join('') });
     return h + '<details class="grp" data-k="week"><summary><i></i>Nächste 7 Tage<small>ansehen</small></summary><div class="hw">' + weekAhead() + '</div></details>';
   }
   const todoFlt = t => { const f = st.todoFilter; return !f || (f === 'p1' ? (t.prio || 2) === 1 : f === 'claude' ? t.area === 'Claude' || t.by === 'claude' : t.goal === f); };
@@ -725,7 +726,7 @@
         apply(FILES.c, x => { x.progress = x.progress || {}; x.progress.subs = x.progress.subs || {}; x.progress.subs[id] = val; stampP(x, 's:' + id); }, 'Gespeichert'); };
     });
   }
-  /* ---------- Haushalt (nur lesen): Reiter wie am PC, Rechnungen aus lib/haushalt-rechnen.js ---------- */
+  /* ---------- Haushalt (ansehen; Zahlungen lassen sich als bezahlt abhaken): Reiter wie am PC, Rechnungen aus lib/haushalt-rechnen.js ---------- */
   const HH_VIEWS = [['overview', 'Übersicht'], ['costs', 'Ausgaben'], ['income', 'Einnahmen'], ['assets', 'Vermögen'], ['payments', 'Zahlungen']];
   const HH_COL = { 'Wohnen': '#6d8dff', 'Versicherungen': '#2ec5ff', 'täglicher Bedarf': '#34d399', 'Sparpläne': '#f5b841', 'Konsum': '#d946ef', // Farben wie am PC
     'Gesundheit & Weiterbildung': '#22d3ee', 'Freizeit & Urlaub': '#fb923c', 'Betriebsausgaben': '#9b5cf6', 'Auto und Transport': '#fb7185', 'Abos & Mitgliedschaften': '#a3e635' };
@@ -747,9 +748,14 @@
       x.flex ? 'nach Bedarf' + (a ? ' · Richtwert' : '') : H.isMissing(x) ? '<span class="red">Betrag fehlt</span>' : '', due ? 'nächste ' + hhDate(due) : ''].filter(Boolean).join(' · ');
     return `<div class="item tap${pz ? ' paused' : ''}" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${meta}</div>${x.notes ? `<div class="note clamp1">${esc(x.notes)}</div>` : ''}</div>${!m && x.flex ? hhAmt('–', 'nach Bedarf', 'zero') : hhAmt(E(m), pz ? 'pausiert' : 'mtl.', pz ? 'zero pz' : m ? '' : 'zero')}</div>`;
   };
+  function payToggle(id) {
+    const p = st.h && st.h.payments.find(x => x.id === id); if (!p || p.monthly) return; // monatliche bleiben stehen (wie am PC)
+    const to = !p.done, set = v => d => { const x = (d.payments || []).find(y => y.id === id); if (!x) return false; x.done = v; x.updatedAt = Date.now(); };
+    apply(FILES.h, set(to), (to ? 'Bezahlt: ' : 'Wieder offen: ') + p.name, () => apply(FILES.h, set(!to), 'Zurückgenommen'));
+  }
   const hhPayItem = p => {
     const when2 = p.cat ? 'monatlich · Summe aus „' + esc(p.cat) + '“' : p.monthly ? 'monatlich' : p.date ? hhDate(p.date) : '<span class="gold">Datum fehlt</span>';
-    return `<div class="item tap${p.done ? ' done' : ''}" data-act="hh-item" data-k="payments" data-id="${esc(p.id)}"><div class="body"><div class="tx">${esc(p.name)}</div>
+    return `<div class="item tap${p.done ? ' done' : ''}" data-act="hh-item" data-k="payments" data-id="${esc(p.id)}">${p.monthly ? '' : `<button class="check${p.done ? ' on' : ''}" data-act="pay" aria-label="${p.done ? 'wieder öffnen' : 'bezahlt'}: ${esc(p.name)}">${I.check}</button>`}<div class="body"><div class="tx">${esc(p.name)}</div>
       <div class="meta">${p.done ? 'bezahlt' : when2}${p.check && !p.done ? ' · <span class="gold">prüfen</span>' : ''}</div>${p.notes ? `<div class="note clamp1">${esc(p.notes)}</div>` : ''}</div>${hhAmt(E(H.payAmount(st.h, p)))}</div>`;
   };
   const hhPlanItem = ([x, d]) => `<div class="item tap" data-act="hh-item" data-k="costs" data-id="${esc(x.id)}"><div class="body"><div class="tx">${esc(x.name)}</div><div class="meta">${hhDate(d)} · ${esc(x.cycle)} · ${esc(x.category)}${H.isPaused(x) ? ' · <span class="gold">' + esc(hhPauseTx(x)) + '</span>' : ''}</div></div>${hhAmt(E(H.num(x.amount)))}</div>`;
@@ -840,9 +846,9 @@
     const k = H.calc(st.h), n = { costs: st.h.costs.length, income: st.h.income.length, payments: hhOpenPays().length };
     const body = { overview: hhOverview, costs: hhCosts, income: hhIncome, assets: hhAssets, payments: hhPayments }[st.hhView] || hhOverview;
     return `<div class="chips hh-tabs">${HH_VIEWS.map(([v, t]) => `<button data-act="hh-view" data-v="${v}" class="${st.hhView === v ? 'on' : ''}">${t}${n[v] ? ` <small>${n[v]}</small>` : ''}</button>`).join('')}</div>`
-      + body(k) + '<p class="hint" style="text-align:center;margin-top:18px">Nur zum Ansehen · ändern im Cockpit am PC oder über Claude</p>';
+      + body(k) + '<p class="hint" style="text-align:center;margin-top:18px">Zahlungen kannst du abhaken · alles andere änderst du am PC oder über Claude</p>';
   }
-  /* Detailblatt eines Eintrags (nur lesen) */
+  /* Detailblatt eines Eintrags */
   function hhSheet(kind, id) {
     const x = st.h && (st.h[kind] || []).find(e => e.id === id); if (!x) return;
     const a = H.num(x.amount), rows = [];
@@ -858,7 +864,27 @@
     const T = { costs: 'Ausgabe', income: 'Einnahme', assets: 'Vermögen', payments: 'Zahlung' }[kind];
     sheet(`<h2>${esc(x.name)}</h2><p class="meta">${T}</p><div class="card hh-card hh-tbl">${rows.map(([l, v]) => `<div class="hh-row"><span>${l}</span><b>${v}</b></div>`).join('')}</div>
       ${x.notes ? `<h3>Notiz</h3><p class="note" style="color:var(--mute);font-size:14px;margin:0">${esc(x.notes)}</p>` : ''}
-      <p class="hint">Ändern im Cockpit am PC oder über Claude.</p><div class="actions"><button class="btn" data-close>Schließen</button></div>`);
+      <p class="hint">Ändern im Cockpit am PC oder über Claude.</p><div class="actions"><button class="btn" data-close>Schließen</button>${kind === 'payments' && !x.monthly ? `<button class="btn main" data-act="pay" data-id="${esc(x.id)}">${x.done ? 'Wieder offen' : 'Bezahlt'}</button>` : ''}</div>`);
+  }
+
+  /* ---------- Zahl am App-Symbol: was heute noch offen ist ----------
+     Aktualisiert sich nur, solange die App offen ist. iPhone: nur als App vom Home-Bildschirm und mit erlaubten Mitteilungen. Android: vom Browser nicht unterstützt. */
+  const BADGE = 'tk-handy-zahl', IOS = /iPhone|iPad/.test(navigator.userAgent), canBadge = 'setAppBadge' in navigator;
+  const badgeOk = () => canBadge && (!IOS || ('Notification' in window && Notification.permission === 'granted'));
+  const badgeOn = () => badgeOk() && localStorage.getItem(BADGE) !== '0';
+  const badgeAsk = () => IOS && canBadge && !badgeOk() && localStorage.getItem(BADGE) == null;
+  let badgeLast = null;
+  function badge() {
+    if (!canBadge || D.LOKAL) return;
+    const n = badgeOn() && st.c ? collect().open : 0; if (n === badgeLast) return;
+    badgeLast = n; Promise.resolve(n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => { badgeLast = null; });
+  }
+  async function badgeToggle() {
+    if (!canBadge) return toast(IOS ? 'Dafür die App über „Teilen“ zum Home-Bildschirm hinzufügen und von dort öffnen.' : 'Dieser Browser kann leider keine Zahl am App-Symbol zeigen.');
+    if (badgeOn()) { localStorage.setItem(BADGE, '0'); badge(); render(); return toast('Zahl am App-Symbol ist aus'); }
+    if (!badgeOk()) { const p = 'Notification' in window ? await Notification.requestPermission().catch(() => 'denied') : 'denied';
+      if (p !== 'granted') { localStorage.setItem(BADGE, '0'); render(); return toast('Nicht erlaubt. Du kannst es in den iPhone-Einstellungen unter Mitteilungen › Cockpit einschalten.', null, true); } }
+    localStorage.setItem(BADGE, '1'); badge(); render(); toast('Zahl am App-Symbol ist an ✓');
   }
 
   function viewMehr() {
@@ -868,6 +894,7 @@
     if (groups.length) h += '<h2>Links aus dem Cockpit</h2>' + groups.map(([g, ls]) => `<details class="grp" data-k="lk-${esc(g.name)}" style="--gc:${esc(/^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#2ec5ff')}"><summary><i></i>${esc(g.name)}<small>${ls.length}</small></summary>
       <div class="links">${ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.name)}</span>${I.ext}</a>`).join('')}</div></details>`).join('');
     h += `<h2>App</h2><div class="links">${CFG.chatUrl ? `<a href="${esc(CFG.chatUrl)}" target="_blank" rel="noopener"><span>Claude-Chat öffnen</span>${I.ext}</a>` : ''}
+      <a href="#" data-act="badge"><span>Zahl am App-Symbol</span><b class="${badgeOn() ? 'ok' : 'meta'}">${badgeOn() ? 'an' : canBadge ? 'aus' : 'geht hier nicht'}</b></a>
       <a href="#" data-act="logout"><span>Abmelden</span></a></div>
       <p class="foot">Stand ${st.loadedAt ? esc(new Date(st.loadedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) : '–'} · Nach unten ziehen = aktualisieren</p>`;
     return h;
@@ -898,6 +925,7 @@
     $('[data-dot="todos"]').textContent = k.todo || ''; $('[data-dot="leads"]').textContent = k.lead || '';
     $('#tabs').hidden = false; $('#fab').hidden = !['heute', 'todos', 'leads'].includes(st.tab);
     $('#fab').setAttribute('aria-label', st.tab === 'leads' ? (st.leadMode === 'partner' ? 'Neuer Partner-Kontakt' : 'Neuer Kontakt') : 'Neues To-do');
+    badge();
     const tq = $('#tq'); if (tq) tq.oninput = () => { lastHtml = ''; st.todoQ = tq.value; $('#todolist').innerHTML = todoListHtml(); };
     const pq = $('#pq'); if (pq) pq.oninput = () => { lastHtml = ''; st.pQ = pq.value; $('#plist').innerHTML = partnerListHtml(); };
     const q = $('#lq'); if (q) q.oninput = () => { lastHtml = ''; st.leadQ = q.value; $('#leadlist').innerHTML = leadListHtml(); };
@@ -906,7 +934,7 @@
     const hq = $('#hq'); if (hq) hq.oninput = () => { lastHtml = ''; st.hhQ = hq.value; $('#hhlist').innerHTML = hhCostList(H.calc(st.h)); };
   }
   function goTab(t, anchor) {
-    $('#toast').hidden = true; st.tab = t; localStorage.setItem('tk-handy-tab', t); render();
+    $('#toast').hidden = true; st.tab = t; render();
     if (anchor) { const el = document.getElementById(anchor); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } }
     scrollTo(0, 0);
   }
@@ -1184,17 +1212,26 @@
     else if (act === 'lstage') { st.leadStage = st.leadStage === a.dataset.v ? '' : a.dataset.v; render(); }
     else if (act === 'hh-view') { st.hhView = a.dataset.v; st.hhQ = ''; st.hhFilter = 'all'; render(); scrollTo(0, 0); }
     else if (act === 'hh-filter') { st.hhFilter = a.dataset.v; if (st.hhView === 'overview') { st.hhView = 'costs'; st.hhQ = ''; } render(); }
-    else if (act === 'hh-item') hhSheet(a.dataset.k, a.dataset.id);
+    else if (act === 'pay') { if (inSheet) dlg().close(); const id = (a.dataset.id ? a : a.closest('[data-id]')).dataset.id; tick(() => payToggle(id)); }
+    else if (act === 'badge') { e.preventDefault(); badgeToggle(); }
+    else if (act === 'badge-no') { localStorage.setItem(BADGE, '0'); render(); }
+    else if (act === 'hh-item') { const k = a.closest('[data-k]'); hhSheet(k.dataset.k, k.dataset.id); }
     else if (act === 'hh-cat') { st.hhView = 'costs'; st.hhQ = ''; st.hhFilter = 'all'; render();
       const s = [...document.querySelectorAll('#hhlist [data-cat]')].find(x => x.dataset.cat === a.dataset.v); if (s) s.scrollIntoView({ block: 'start' }); }
     else if (act === 'sub') subToggle(a.dataset.id);
     else if (act === 'subval') subValForm(a.dataset.id);
-    else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); localStorage.removeItem(LOST); Object.values(wait).forEach(w => { w.length = 0; }); st.c = st.l = st.h = st.p = null; showLogin(); } }
+    else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); localStorage.removeItem(LOST); Object.values(wait).forEach(w => { w.length = 0; }); st.c = st.l = st.h = st.p = null; badge(); showLogin(); } }
   });
   $('#fab').onclick = () => st.tab === 'leads' ? (st.leadMode === 'partner' ? pNewForm() : newLeadForm()) : todoDialog(null);
   if (CFG.chatUrl) { $('#chat').href = CFG.chatUrl; $('#chat').hidden = false; }
   $('#reload').onclick = () => loadAll();
   const idle = () => !document.hidden && st.c && !dlg().open && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
+  /* Nach längerer Pause (30 Minuten oder neuer Tag) auch ohne Neustart wieder mit Heute beginnen */
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && idle() && (Date.now() - hiddenAt > 30 * 60000 || !isToday(hiddenAt))) { if (st.tab !== 'heute') goTab('heute'); else { render(); scrollTo(0, 0); } }
+  });
   document.addEventListener('visibilitychange', () => { if (idle() && Date.now() - st.loadedAt > 20000) loadAll(true); });
   window.addEventListener('online', () => { if (st.c) loadAll(true); });
   setInterval(() => { if (idle()) loadAll(true); }, 60000);

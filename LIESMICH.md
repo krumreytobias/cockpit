@@ -7,7 +7,7 @@ keine Daten – deshalb darf er öffentlich gehostet werden.
 Kann (überarbeitet 22.12.2026):
 - **Heute:** Tagesliste zum Abhaken mit denselben Regeln und Zahlen wie „Heute“ am PC (`assets/heute.js`, hier `collect()` in
   `app.js`; Änderungen immer an beiden Stellen): Tagesziele, Termine (mit Zoom-Räumen), To-dos, Leads, Partner, Routinen,
-  Wochenziele, Zahlungen der nächsten 7 Tage (nur ansehen), dazu „x von y geschafft“. Je Karte höchstens 3 bis 4 Einträge,
+  Wochenziele, Zahlungen der nächsten 7 Tage (Kreis = bezahlt), dazu „x von y geschafft“. Je Karte höchstens 3 bis 4 Einträge,
   Rest und Erledigtes klappen auf. Kreis = abhaken, Text = öffnen, „morgen“ = verschieben. Die nächsten 7 Tage sind eingeklappt.
   Haken an Tageszielen und Terminen stehen in `tag` (cockpit-daten.json), das PC-Cockpit führt sie je Haken zusammen.
 - **To-dos:** Suche, Offen/Erledigt, Filter (Hoch, Ziele, Claude), Anlegen/Ändern/Löschen mit Datums-Schnellwahl, mit einem
@@ -22,14 +22,17 @@ Kann (überarbeitet 22.12.2026):
   OWE im Halbjahr), Inaktiv mit Absagen, Suche. Detailblatt mit „Stufe erledigt → nächste“, Termin, Prüfpunkte abhaken,
   nächster Schritt, Kontakt, Notiz, Inaktiv; neuer Partner-Kontakt über das Plus. Logik: `lib/partner-rechnen.js`.
 - **Ziele:** Etappenziel-Countdown, Wochenziele, Ziele mit Fortschritt; Teilziele abhaken bzw. Wert eintragen.
-- **Haushalt (nur lesen, seit 16.12.2026):** eigener Reiter mit Übersicht (Einnahmen, Ausgaben, Saldo, Nettovermögen,
+- **Haushalt (seit 16.12.2026; ansehen, seit 22.12.2026 einmalige Zahlungen als bezahlt abhaken, monatliche bleiben stehen wie am PC):** eigener Reiter mit Übersicht (Einnahmen, Ausgaben, Saldo, Nettovermögen,
   Notfallrücklage mit Fortschritt, Konsumkonto-Übertrag, demnächst fällige Zahlungen, Kosten nach Kategorie und nach
   Zahlweise, „Noch zu klären“), **Ausgaben** (alle laufenden Kosten nach Kategorie, größte zuerst, mit Zahlweise,
   Betrag je Zahlung, Monatsanteil, nächster Fälligkeit, Suche, Filter „Betrag fehlt“ / „Pausiert“ / „Nach Bedarf“;
   pausierte Posten gedimmt und durchgestrichen, zählen nicht mit), Einnahmen, Vermögen, Zahlungen (mit Kategorie
   verknüpfte Zahlungen zeigen die aktuelle Kategoriesumme).
   Eintrag antippen = Detailblatt. Rechnungen aus `lib/haushalt-rechnen.js` wie am PC; ändern weiter am PC oder über Claude.
-- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat, Abmelden.
+- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat, **Zahl am App-Symbol** an/aus, Abmelden.
+  Die Zahl zeigt, was heute noch offen ist, Stand beim letzten Öffnen. iPhone: nur als App vom Home-Bildschirm und mit erlaubten
+  Mitteilungen (die App fragt einmal). Android: von den Browsern nicht unterstützt.
+- **Start:** Die App öffnet immer mit „Heute“, auch nach 30 Minuten Pause oder am neuen Tag.
 - Zeigt beim Öffnen sofort den letzten Stand (Handy-Speicher `tk-handy-cache`, wird beim Abmelden gelöscht) und lädt
   dann nach; „offline, Stand …“ im Kopf, wenn das Laden scheitert. Nach unten ziehen = aktualisieren.
 - **Ohne Empfang:** Die App bleibt angemeldet und startet aus dem Speicher. Änderungen warten, solange sie offen ist

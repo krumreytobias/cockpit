@@ -81,7 +81,7 @@
     return null;
   }
   /* Unlesbare oder unvollständige Dateien nie weiterverwenden: So wird auch nie etwas darüber gespeichert. */
-  const NEED = { 'cockpit-daten.json': 'todos', 'leadbase-daten.json': 'leads', 'partner-daten.json': 'people' };
+  const NEED = { 'cockpit-daten.json': 'todos', 'leadbase-daten.json': 'leads', 'partner-daten.json': 'people', 'haushalt-daten.json': 'payments' };
   function read(name, txt) {
     let d = null; try { d = JSON.parse(txt); } catch { /* unten */ }
     if (!d || typeof d !== 'object' || (NEED[name] && !Array.isArray(d[NEED[name]]))) throw new Error('Die Datei ' + name + ' ist gerade nicht lesbar. Es wurde nichts überschrieben.');

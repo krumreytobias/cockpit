@@ -241,6 +241,7 @@ dialog h3 { margin-top: 18px; }
 .card .big { font-weight: 700; font-size: 15px; margin-top: 2px; }
 .card .acts { padding-left: 0; margin-top: 10px; }
 .banner { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(245,184,65,.1); border: 1px solid rgba(245,184,65,.3); color: var(--gold); font-size: 13.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.banner.info { background: rgba(46,197,255,.08); border-color: rgba(46,197,255,.28); color: var(--text); } .banner.info span { flex: 1; }
 .field { display: block; margin-bottom: 12px; } .field > span { display: block; font-size: 12px; font-weight: 700; color: var(--mute); margin-bottom: 5px; }
 input, select, textarea { width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 12px; }
 textarea { min-height: 72px; resize: vertical; }
