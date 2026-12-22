@@ -6,14 +6,15 @@ keine Daten – deshalb darf er öffentlich gehostet werden.
 
 Kann (überarbeitet 22.12.2026):
 - **Heute:** Tagesliste zum Abhaken mit denselben Regeln und Zahlen wie „Heute“ am PC (`assets/heute.js`, hier `collect()` in
-  `app.js`; Änderungen immer an beiden Stellen): Tagesziele, Termine (mit Zoom-Räumen), To-dos, Leads, Partner, Routinen,
-  Wochenziele, Zahlungen der nächsten 7 Tage (Kreis = bezahlt), dazu „x von y geschafft“. Je Karte höchstens 3 bis 4 Einträge,
+  `app.js`; Änderungen immer an beiden Stellen): Tagesziele, To-dos, Leads, Partner, Routinen,
+  Wochenziele, Zoom-Räume, Zahlungen der nächsten 7 Tage (Kreis = bezahlt), dazu „x von y geschafft“. Je Karte höchstens 3 bis 4 Einträge,
   Rest und Erledigtes klappen auf. Kreis = abhaken, Text = öffnen, „morgen“ = verschieben. Die nächsten 7 Tage sind eingeklappt.
-  Haken an Tageszielen und Terminen stehen in `tag` (cockpit-daten.json), das PC-Cockpit führt sie je Haken zusammen.
+  Haken an Tageszielen stehen in `tag` (cockpit-daten.json), das PC-Cockpit führt sie je Haken zusammen.
   **Hält sich selbst aktuell** (22.12.2026, Regeln wie am PC in `lib/heute-rechnen.js`): schaut alle 20 Sekunden nach (andere Reiter
   jede Minute) und lädt nur geänderte Dateien. Tagesziele liest es selbst aus der Tagesnotiz im OneDrive, auch wenn der PC aus ist.
-  Termine und Zahl der Vault-Fragen legt das Cockpit am PC in `heute` ab. Der Kalender ist absichtlich nur für das lokale Cockpit
-  freigegeben: War es heute noch nicht offen, fehlen die Google-Termine (Lead-Termine stehen trotzdem da).
+  Die Zahl der Vault-Fragen legt das Cockpit am PC in `heute` ab.
+  **Ohne Google-Termine** (Entscheidung von Tobias, 22.12.2026: am Handy ist der Kalender selbst griffbereit). Heutige Lead-Termine
+  (T0 bis T3) stehen oben bei den Leads und zählen dort mit, am PC stehen sie bei den Terminen. Deshalb ist „offen“ am Handy um diese höher.
 - **To-dos:** Suche, Offen/Erledigt, Filter (Hoch, Ziele, Claude), Anlegen/Ändern/Löschen mit Datums-Schnellwahl, mit einem
   Kontakt der LeadBase verknüpfen (einmal abhaken oder verschieben gilt für beide).
 - **Rückgängig** gibt es nach jedem Abhaken, Verschieben, Löschen und jeder Änderung an Leads und Partnern. „Erledigt“ bei einem

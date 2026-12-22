@@ -545,8 +545,9 @@
 
   /* ---------- Heute: Tagesliste zum Abhaken (gleiche Regeln wie assets/heute.js am PC) ----------
      Hält sich selbst aktuell (22.12.2026, Regeln in lib/heute-rechnen.js): Tagesziele liest das Handy selbst aus der Tagesnotiz.
-     Termine und Zahl der Vault-Fragen legt das Cockpit am PC im Block c.heute ab (der Kalender ist nur für das lokale Cockpit freigegeben).
-     Haken an Tageszielen und Terminen stehen getrennt in c.tag.
+     Die Zahl der Vault-Fragen legt das Cockpit am PC im Block c.heute ab. Haken an Tageszielen stehen getrennt in c.tag.
+     Ohne Google-Termine (Entscheidung von Tobias, 22.12.2026: am Handy ist der Kalender selbst griffbereit).
+     Heutige Lead-Termine stehen deshalb hier oben bei den Leads, am PC bei den Terminen.
      Ist ein To-do genau der nächste Schritt eines Kontakts, steht es nur bei den Leads. */
   const tagOn = k => { const t = st.c.tag; return !!(t && t.datum === today() && t.items && t.items[k] && t.items[k].on); };
   function tagToggle(k) {
@@ -555,24 +556,11 @@
     apply(FILES.c, set(on), on ? 'Geschafft ✓' : 'Wieder offen', () => apply(FILES.c, set(!on), 'Zurückgenommen'), (on ? 'Geschafft: ' : 'Wieder offen: ') + name);
   }
   const logDone = arr => arr.flatMap(x => (x.log || []).filter(e => e.date === today() && e.kind === 'step' && /^Erledigt:|^Kontakt gehabt|stattgefunden/.test(e.text)).map(e => ({ x, text: e.text.replace(/^Erledigt: /, '') })));
-  /* Gehört ein Kalendertermin zu diesem Kontakt? Vorname und dazu Nachname oder gleiche Uhrzeit */
-  function sameMeeting(t, l, time) {
-    const ti = t.titel.toLowerCase(), w = l.name.toLowerCase().split(/\s+/);
-    return ti.includes(w[0]) && ((w.length > 1 && ti.includes(w[w.length - 1])) || (!!time && time === t.zeit));
-  }
   function collect() {
-    const T = today(), h = HR.vonHeute(st.c.heute, T), o = { hinweis: (h && h.hinweis) || '', check: HR.checkup(st.c.heute, T), kal: !!(h && h.termine), fragen: st.c.heute && st.c.heute.fragen };
+    const T = today(), h = HR.vonHeute(st.c.heute, T), o = { hinweis: (h && h.hinweis) || '', check: HR.checkup(st.c.heute, T), fragen: st.c.heute && st.c.heute.fragen };
     o.ziele = HR.zielWahl(st.note && st.note.tag === T ? st.note.ziele : null, h).map(x => ({ key: 'z:' + x, text: x, done: tagOn('z:' + x) }));
-    const agenda = st.l ? L.agenda(st.l, T) : [], items = o.kal ? h.termine.map(t => ({ zeit: t.zeit || '', bis: t.bis || '', titel: t.titel || '' })) : [];
-    if (st.l) {
-      st.l.leads.filter(l => isPipe(l) && !l.inactive && l.date === T).forEach(l => {
-        const hit = items.find(t => !t.lead && sameMeeting(t, l, l.time));
-        if (hit) hit.lead = l.id; else items.push({ zeit: l.time || '', bis: '', titel: L.SHORT[l.stage] + ' · ' + l.name, lead: l.id });
-      });
-      items.filter(t => !t.lead).forEach(t => { t.held = st.l.leads.some(l => Object.values(l.done).includes(T) && sameMeeting(t, l, '')); });
-    }
-    o.termine = items.map(t => { const key = 't:' + (t.zeit + ' ' + t.titel).trim(); return { ...t, key, done: !!t.held || (!t.lead && tagOn(key)) }; }).sort((a, b) => (a.zeit || '00:00').localeCompare(b.zeit || '00:00'));
-    o.leads = agenda.filter(it => !(it.kind === 'meeting' && it.date === T)); // heutige Termine stehen bei den Terminen
+    const agenda = st.l ? L.agenda(st.l, T) : [], jetzt = it => it.kind === 'meeting' && it.date === T;
+    o.leads = agenda.filter(jetzt).concat(agenda.filter(it => !jetzt(it)));
     o.leadsDone = st.l ? logDone(st.l.leads) : [];
     const steps = o.leads.filter(it => it.kind === 'step'), g = groupTodos(openTodos());
     o.over = g.over.length;
@@ -621,18 +609,11 @@
         + (allZ ? '<div class="hf"><span class="ok">Alle geschafft ✓</span>' + chat('Nächste mit Claude festlegen') + '</div>' : (!o.ziele.length || !o.check) && CFG.chatUrl ? '<div class="hf">' + chat('Check-up im Claude-Chat starten') + '</div>' : '')
         + (o.hinweis ? '<p class="hnote">' + esc(o.hinweis) + '</p>' : '') });
 
-    const nowT = now().toTimeString().slice(0, 5), past = t => !!t.zeit && (t.bis || t.zeit) < nowT, tl = o.termine.filter(t => !t.done);
-    const terms = tl.filter(t => !past(t)).concat(tl.filter(past)), next = terms.find(t => t.zeit && !past(t));
-    const tRow = t => hRow({ ref: t.lead ? 'data-lead="' + esc(t.lead) + '"' : 'data-tag="' + esc(t.key) + '"', tick: t.lead ? 'l-complete' : 'tag', tap: t.lead ? 'lead' : '', lead: t.zeit || 'ganzt.', text: esc(t.titel), plain: t.titel, done: t.done, fix: t.held,
-      end: past(t) && !t.done ? (t.lead ? 'vorbei, stattgefunden?' : 'vorbei') : t === next && t.zeit ? 'als Nächstes' + (t.bis ? ', bis ' + esc(t.bis) : '') : '', cls: t === next ? 'nxt' : past(t) && !t.done ? 'past' : '' });
-    const zoom = zoomHtml();
-    h += hCard({ title: 'Termine', color: '#f5b841', n: terms.length,
-      body: hBody('h-term', terms, tRow, o.termine.filter(t => t.done), tRow, o.termine.length ? 'Alle Termine erledigt ✓' : o.kal ? 'Keine Termine.' : 'Noch keine Termine.', 4) + (o.kal ? '' : '<p class="hnote">Die Google-Termine kommen dazu, sobald dein Cockpit am PC heute offen war.</p>') + (zoom ? '<div class="hz">' + zoom + '</div>' : '') });
-
     const tdRow = t => { const l = t.lead && lead(t.lead); return hRow({ ref: 'data-todo="' + esc(t.id) + '"', tick: 'toggle', tap: 'edit', prio: t.prio, text: esc(t.text) + (l && !t.text.includes(l.name) ? ' <i>' + esc(l.name) + '</i>' : ''), plain: t.text, end: t.done ? '' : lateTx(t.due), done: t.done, later: 't-later' }); };
     h += hCard({ title: 'To-dos', go: 'todos', color: '#34d399', n: o.todos.length, body: hBody('h-todo', o.todos, tdRow, o.todosDone, tdRow, 'Nichts fällig ✓', 3, o.over > 1 ? '<button data-act="over-today">Überfällige auf heute</button>' : '') });
 
-    const lRow = it => hRow({ ref: 'data-lead="' + esc(it.l.id) + '"', tick: { step: 'l-done', meeting: 'l-complete', service: 'l-contact' }[it.kind], tap: 'lead', lead: it.time, plain: it.l.name + ', ' + it.text, text: '<b>' + esc(it.l.name) + '</b> <i>' + esc(it.text) + (it.kind === 'meeting' ? ', stattgefunden?' : '') + '</i>', end: lateTx(it.date), later: it.kind === 'step' ? 'l-post' : '' });
+    const nowT = now().toTimeString().slice(0, 5), kommt = it => it.kind === 'meeting' && it.date === today() && (!it.time || it.time > nowT); // Termin steht heute noch bevor
+    const lRow = it => hRow({ ref: 'data-lead="' + esc(it.l.id) + '"', tick: { step: 'l-done', meeting: 'l-complete', service: 'l-contact' }[it.kind], tap: 'lead', lead: it.time, plain: it.l.name + ', ' + it.text, text: '<b>' + esc(it.l.name) + '</b> <i>' + esc(it.text) + (it.kind === 'meeting' && !kommt(it) ? ', stattgefunden?' : '') + '</i>', end: lateTx(it.date), later: it.kind === 'step' ? 'l-post' : '', cls: it.kind === 'meeting' && it.date === today() ? 'nxt' : '' });
     h += hCard({ title: 'Leads', go: 'leads', color: '#6d8dff', n: st.l ? o.leads.length : null, body: !st.l ? '<p class="hempty">LeadBase-Datei nicht geladen.</p>'
       : hBody('h-lead', o.leads, lRow, o.leadsDone, logRow, 'Heute nichts fällig ✓', 3, o.backlog ? '<button data-act="go-backlog">' + o.backlog + ' ohne nächsten Schritt ›</button>' : '') });
 
@@ -645,6 +626,7 @@
     if (habits().length) { const w = habitWeek(), g = habits().reduce((a, x) => a + (Number(x.goal) || 1), 0), n = habits().reduce((a, x) => a + Math.min(Number(w[x.id]) || 0, Number(x.goal) || 1), 0);
       h += hCard({ title: 'Wochenziele', go: 'ziele', color: '#34d399', n: n + ' / ' + g, sub: n >= g ? '<span class="ok">alle geschafft ✓</span>' : 'KW ' + isoWeek(now()).w, body: habitsHtml() }); }
     if (o.pays.length) h += hCard({ title: 'Zahlungen', go: 'zahlungen', color: '#fb923c', n: o.pays.length, sub: 'nächste 7 Tage', body: o.pays.map(p => hRow({ ref: 'data-id="' + esc(p.id) + '" data-k="payments"', tick: 'pay', tap: 'hh-item', text: esc(p.name) + ' <i>' + E(H.payAmount(st.h, p)) + '</i>', plain: p.name + ' bezahlt', end: hhDate(p.date) })).join('') });
+    const zoom = zoomHtml(); if (zoom) h += hCard({ title: 'Zoom-Räume', color: '#f5b841', body: '<div class="hz">' + zoom + '</div>' });
     return h + '<details class="grp" data-k="week"><summary><i></i>Nächste 7 Tage<small>ansehen</small></summary><div class="hw">' + weekAhead() + '</div></details>' + (o.fragen ? '<p class="foot" style="text-align:left;padding-right:84px">' + o.fragen + (o.fragen === 1 ? ' offene Vault-Frage' : ' offene Vault-Fragen') + ' · im Check-up klären</p>' : '');
   }
   const todoFlt = t => { const f = st.todoFilter; return !f || (f === 'p1' ? (t.prio || 2) === 1 : f === 'claude' ? t.area === 'Claude' || t.by === 'claude' : t.goal === f); };

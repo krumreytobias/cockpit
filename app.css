@@ -67,7 +67,6 @@ h3 .lnk { font: 700 12px Manrope, sans-serif; letter-spacing: 0; text-transform:
 .hr.zl .hx { font-size: 15px; }
 .hl2 { flex: none; min-width: 44px; font-weight: 700; font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .hr.nxt { background: rgba(245,184,65,.07); } .hr.nxt .hl2, .hr.nxt .hx small { color: var(--gold); }
-.hr.past .hx, .hr.past .hl2 { color: var(--mute); }
 .hr.done .hx, .hr.done .hx b, .hr.done .hx i { color: var(--dim); text-decoration: line-through; } .hr.done .hx small { display: none; }
 .hr > .amt { padding: 0; }
 div.hr.tap { padding-left: 14px; }
