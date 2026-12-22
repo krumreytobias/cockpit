@@ -1,6 +1,6 @@
 /* Hält nur die App-Dateien für den Start bereit (zuerst aus dem Netz, bei schlechtem Empfang nach 4 Sekunden aus dem Speicher).
    Daten aus dem OneDrive werden nie zwischengespeichert. */
-const CACHE = 'cockpit-handy-v9';
+const CACHE = 'cockpit-handy-v10';
 /* Beim Einrichten alle Dateien der neuen Version holen, danach alte Versionen löschen */
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil((async () => {
   const c = await caches.open(CACHE), r = await fetch('./', { cache: 'no-store' }); if (!r.ok) throw new Error('Start');

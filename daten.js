@@ -57,7 +57,7 @@
     catch (e) { if (e.net) throw e; setTok(null); return null; } // ohne Empfang angemeldet bleiben
   }
   const signedIn = () => LOKAL || !!getTok();
-  const logout = () => { setTok(null); localStorage.removeItem(FK); };
+  const logout = () => { setTok(null); for (const k in seen) delete seen[k]; localStorage.removeItem(FK); };
 
   async function gfetch(path, opt = {}) {
     const tk = await token();
@@ -87,14 +87,32 @@
     if (!d || typeof d !== 'object' || (NEED[name] && !Array.isArray(d[NEED[name]]))) throw new Error('Die Datei ' + name + ' ist gerade nicht lesbar. Es wurde nichts überschrieben.');
     return d;
   }
+  const seen = {}; // zuletzt geladener Text je Datei: unverändert (gleiches eTag) wird nicht noch einmal geladen
   async function load(name) {
     if (LOKAL) { const r = await fetch('../' + name, { cache: 'no-store' }); return r.ok ? { data: read(name, await r.text()) } : null; }
     const it = await itemFor(name);
     if (!it) return null;
+    const alt = seen[name];
+    if (alt && it.eTag && alt.etag === it.eTag) return { id: it.id, etag: it.eTag, data: read(name, alt.txt) };
     const r = await http(it['@microsoft.graph.downloadUrl'], { cache: 'no-store' });
     if (!r.ok) throw new Error('Datei ließ sich nicht laden: ' + name);
     const txt = await r.text().catch(() => { throw netErr(); });
-    return { id: it.id, etag: it.eTag, data: read(name, txt) };
+    const data = read(name, txt); seen[name] = { etag: it.eTag, txt };
+    return { id: it.id, etag: it.eTag, data };
+  }
+  /* Eine Notiz aus dem Vault lesen (nur lesen, wird nie geändert), Pfad ab dem Cockpit-Ordner. null = gibt es (noch) nicht */
+  async function note(path) {
+    if (LOKAL) { const r = await fetch('../' + enc(path), { cache: 'no-store' }); return r.ok ? r.text() : null; }
+    const base = localStorage.getItem(FK); if (!base) return null; // den Ordner findet load()
+    const r = await gfetch(base + '/' + enc(path));
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('Notiz nicht lesbar (' + r.status + ').');
+    const it = await r.json(), alt = seen.note;
+    if (alt && it.eTag && alt.etag === it.eTag) return alt.txt;
+    const f = await http(it['@microsoft.graph.downloadUrl'], { cache: 'no-store' });
+    if (!f.ok) throw new Error('Notiz nicht lesbar (' + f.status + ').');
+    const txt = await f.text().catch(() => { throw netErr(); });
+    seen.note = { etag: it.eTag, txt }; return txt;
   }
   /* Ändern: immer frisch laden, Änderung anwenden, nur speichern, wenn die Datei inzwischen nicht verändert wurde. */
   async function change(name, mutate) {
@@ -114,5 +132,5 @@
     throw new Error('Die Datei wird gerade woanders geändert. Bitte gleich noch einmal.');
   }
 
-  window.Daten = { LOKAL, login, logout, handleRedirect, signedIn, load, change };
+  window.Daten = { LOKAL, login, logout, handleRedirect, signedIn, load, note, change };
 })();

@@ -3,7 +3,7 @@
    Der letzte Stand liegt im Handy-Speicher (tk-handy-cache), damit die App sofort etwas zeigt und dann nachlädt. */
 (function () {
   'use strict';
-  const R = window.Rhythmus, L = window.Leads, P = window.Partner, H = window.Haushalt, D = window.Daten, CFG = window.HANDY_CONFIG || {};
+  const R = window.Rhythmus, HR = window.HeuteRegeln, L = window.Leads, P = window.Partner, H = window.Haushalt, D = window.Daten, CFG = window.HANDY_CONFIG || {};
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const FILES = { c: 'cockpit-daten.json', l: 'leadbase-daten.json', h: 'haushalt-daten.json', p: 'partner-daten.json' };
@@ -11,7 +11,7 @@
   const TITLES = { heute: 'Heute', todos: 'To-dos', leads: 'Leads', ziele: 'Ziele', haushalt: 'Haushalt', mehr: 'Mehr' };
   const st = { tab: 'heute', // die App öffnet immer mit Heute (Entscheidung von Tobias, 22.12.2026)
    
-    c: null, l: null, h: null, p: null, loadedAt: 0, busy: false, err: false, part: [], lost: [], todoView: 'offen', todoFilter: '', todoQ: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
+    c: null, l: null, h: null, p: null, note: null /* Tagesziele aus der Tagesnotiz: { tag, ziele } */, loadedAt: 0, busy: false, err: false, part: [], lost: [], todoView: 'offen', todoFilter: '', todoQ: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
     leadMode: localStorage.getItem('tk-handy-leadmode') === 'partner' ? 'partner' : 'kunden', pView: 'heute', pStage: '', pQ: '',
     hhView: 'overview', hhFilter: 'all', hhQ: '' };
   const PRIO = { 1: 'hoch', 2: 'mittel', 3: 'niedrig' };
@@ -51,26 +51,32 @@
   }
 
   /* ---------- Laden, Zwischenspeicher, Speichern ---------- */
-  function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ c: st.c, l: st.l, h: st.h, p: st.p, at: st.loadedAt })); } catch (e) { /* Speicher voll: dann eben ohne */ } }
+  function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ c: st.c, l: st.l, h: st.h, p: st.p, n: st.note, at: st.loadedAt })); } catch (e) { /* Speicher voll: dann eben ohne */ } }
   function loadCache() {
-    try { const x = JSON.parse(localStorage.getItem(CACHE)); if (!x || !x.c) return false; st.c = x.c; st.l = x.l; st.h = x.h; st.p = x.p || null; st.loadedAt = x.at || 0; return true; } catch (e) { return false; }
+    try { const x = JSON.parse(localStorage.getItem(CACHE)); if (!x || !x.c) return false; st.c = x.c; st.l = x.l; st.h = x.h; st.p = x.p || null; st.note = x.n || null; st.loadedAt = x.at || 0; return true; } catch (e) { return false; }
   }
   const KEY = { [FILES.c]: 'c', [FILES.l]: 'l', [FILES.h]: 'h', [FILES.p]: 'p' };
   const LABEL = { l: 'Leads', h: 'Haushalt', p: 'Partner' };
   const norm = (key, d) => key === 'l' ? L.normalize(d) : key === 'p' ? P.normalize(d) : key === 'h' ? H.normalize(d) : d;
+  /* Tagesziele direkt aus der heutigen Tagesnotiz, damit sie auch ohne laufenden PC stimmen. Nicht lesbar: letzter Stand bleibt. */
+  async function loadNote() {
+    const T = today();
+    try { const t = await D.note('Obsidian Vault/50 Tagesnotizen/' + T + '.md'); return { tag: T, ziele: t == null ? null : HR.ziele(t) }; }
+    catch (e) { if (e.login) throw e; return st.note; }
+  }
   async function loadAll(quiet) {
     if (st.busy) return;
-    st.busy = true; $('#reload').classList.add('spin');
+    st.busy = true; if (!quiet) $('#reload').classList.add('spin');
     try {
       if (waiting()) { await Promise.all(Object.values(FILES).map(flush)); if (waiting()) return; } // erst speichern, was noch wartet
       const s0 = seq;
       /* Fehlt nur eine Nebendatei, bleibt deren letzter Stand stehen (statt „nicht gefunden“) */
       const soft = f => D.load(f).then(x => x || { missing: true }).catch(e => { if (e.login) throw e; return { error: e }; });
-      const got = await Promise.all([FILES.c, FILES.l, FILES.h, FILES.p].map(soft)), c = got[0];
+      const [note, ...got] = await Promise.all([loadNote(), ...[FILES.c, FILES.l, FILES.h, FILES.p].map(soft)]), c = got[0];
       if (c.error) throw c.error;
       if (c.missing) throw new Error('Die Datei cockpit-daten.json wurde im OneDrive nicht gefunden.');
       if (seq !== s0 || running()) return; // inzwischen wurde etwas abgehakt: das Speichern liefert den frischen Stand
-      st.c = c.data; st.c.todos = st.c.todos || []; st.c.routines = st.c.routines || []; st.part = [];
+      st.c = c.data; st.c.todos = st.c.todos || []; st.c.routines = st.c.routines || []; st.part = []; st.note = note;
       ['l', 'h', 'p'].forEach((k, i) => { const g = got[i + 1]; if (g.error) st.part.push(LABEL[k]); else st[k] = g.missing ? null : norm(k, g.data); });
       st.loadedAt = Date.now(); st.err = false;
       if (!D.LOKAL) saveCache();
@@ -538,7 +544,9 @@
   }
 
   /* ---------- Heute: Tagesliste zum Abhaken (gleiche Regeln wie assets/heute.js am PC) ----------
-     Tagesziele und Termine kommen aus dem Block c.heute (schreibt Claude im Check-up), ihre Haken stehen getrennt in c.tag.
+     Hält sich selbst aktuell (22.12.2026, Regeln in lib/heute-rechnen.js): Tagesziele liest das Handy selbst aus der Tagesnotiz.
+     Termine und Zahl der Vault-Fragen legt das Cockpit am PC im Block c.heute ab (der Kalender ist nur für das lokale Cockpit freigegeben).
+     Haken an Tageszielen und Terminen stehen getrennt in c.tag.
      Ist ein To-do genau der nächste Schritt eines Kontakts, steht es nur bei den Leads. */
   const tagOn = k => { const t = st.c.tag; return !!(t && t.datum === today() && t.items && t.items[k] && t.items[k].on); };
   function tagToggle(k) {
@@ -553,9 +561,9 @@
     return ti.includes(w[0]) && ((w.length > 1 && ti.includes(w[w.length - 1])) || (!!time && time === t.zeit));
   }
   function collect() {
-    const T = today(), h = st.c.heute, fresh = !!(h && h.datum === T), o = { h, fresh };
-    o.ziele = fresh ? (h.ziele || []).filter(Boolean).map(x => ({ key: 'z:' + x, text: x, done: tagOn('z:' + x) })) : [];
-    const agenda = st.l ? L.agenda(st.l, T) : [], items = fresh ? (h.termine || []).map(t => ({ zeit: t.zeit || '', bis: t.bis || '', titel: t.titel || '' })) : [];
+    const T = today(), h = HR.vonHeute(st.c.heute, T), o = { hinweis: (h && h.hinweis) || '', check: HR.checkup(st.c.heute, T), kal: !!(h && h.termine), fragen: st.c.heute && st.c.heute.fragen };
+    o.ziele = HR.zielWahl(st.note && st.note.tag === T ? st.note.ziele : null, h).map(x => ({ key: 'z:' + x, text: x, done: tagOn('z:' + x) }));
+    const agenda = st.l ? L.agenda(st.l, T) : [], items = o.kal ? h.termine.map(t => ({ zeit: t.zeit || '', bis: t.bis || '', titel: t.titel || '' })) : [];
     if (st.l) {
       st.l.leads.filter(l => isPipe(l) && !l.inactive && l.date === T).forEach(l => {
         const hit = items.find(t => !t.lead && sameMeeting(t, l, l.time));
@@ -608,18 +616,18 @@
 
     if (badgeAsk()) h += '<div class="banner info"><span>Am App-Symbol zeigen, wie viel heute noch offen ist?</span><button class="mini main" data-act="badge">Ja</button><button class="mini" data-act="badge-no">Nein</button></div>';
     const zd = o.ziele.filter(z => z.done).length, allZ = o.ziele.length && zd === o.ziele.length;
-    h += hCard({ title: 'Tagesziele', color: '#9b5cf6', n: o.ziele.length ? zd + ' / ' + o.ziele.length : null,
-      body: (o.ziele.map(z => hRow({ ref: 'data-tag="' + esc(z.key) + '"', tick: 'tag', text: esc(z.text), plain: z.text, done: z.done, cls: 'zl' })).join('') || '<p class="hempty">' + (o.fresh ? 'Noch keine Tagesziele für heute.' : 'Heute noch nicht mit Claude abgestimmt.') + '</p>')
-        + (allZ ? '<div class="hf"><span class="ok">Alle geschafft ✓</span>' + chat('Nächste mit Claude festlegen') + '</div>' : !o.ziele.length && CFG.chatUrl ? '<div class="hf">' + chat('Check-up im Claude-Chat starten') + '</div>' : '')
-        + (o.fresh && o.h.hinweis ? '<p class="hnote">' + esc(o.h.hinweis) + '</p>' : '') });
+    h += hCard({ title: 'Tagesziele', color: '#9b5cf6', n: o.ziele.length ? zd + ' / ' + o.ziele.length : null, sub: o.check ? 'Check-up ' + new Date(o.check).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' ✓' : 'Check-up noch offen',
+      body: (o.ziele.map(z => hRow({ ref: 'data-tag="' + esc(z.key) + '"', tick: 'tag', text: esc(z.text), plain: z.text, done: z.done, cls: 'zl' })).join('') || '<p class="hempty">' + 'Noch keine Tagesziele. Die legst du im Check-up mit Claude fest.' + '</p>')
+        + (allZ ? '<div class="hf"><span class="ok">Alle geschafft ✓</span>' + chat('Nächste mit Claude festlegen') + '</div>' : (!o.ziele.length || !o.check) && CFG.chatUrl ? '<div class="hf">' + chat('Check-up im Claude-Chat starten') + '</div>' : '')
+        + (o.hinweis ? '<p class="hnote">' + esc(o.hinweis) + '</p>' : '') });
 
     const nowT = now().toTimeString().slice(0, 5), past = t => !!t.zeit && (t.bis || t.zeit) < nowT, tl = o.termine.filter(t => !t.done);
     const terms = tl.filter(t => !past(t)).concat(tl.filter(past)), next = terms.find(t => t.zeit && !past(t));
     const tRow = t => hRow({ ref: t.lead ? 'data-lead="' + esc(t.lead) + '"' : 'data-tag="' + esc(t.key) + '"', tick: t.lead ? 'l-complete' : 'tag', tap: t.lead ? 'lead' : '', lead: t.zeit || 'ganzt.', text: esc(t.titel), plain: t.titel, done: t.done, fix: t.held,
       end: past(t) && !t.done ? (t.lead ? 'vorbei, stattgefunden?' : 'vorbei') : t === next && t.zeit ? 'als Nächstes' + (t.bis ? ', bis ' + esc(t.bis) : '') : '', cls: t === next ? 'nxt' : past(t) && !t.done ? 'past' : '' });
     const zoom = zoomHtml();
-    h += hCard({ title: 'Termine', color: '#f5b841', n: terms.length, sub: o.fresh ? '' : 'Google-Termine kommen beim Abstimmen dazu',
-      body: hBody('h-term', terms, tRow, o.termine.filter(t => t.done), tRow, o.termine.length ? 'Alle Termine erledigt ✓' : 'Keine Termine.', 4) + (zoom ? '<div class="hz">' + zoom + '</div>' : '') });
+    h += hCard({ title: 'Termine', color: '#f5b841', n: terms.length,
+      body: hBody('h-term', terms, tRow, o.termine.filter(t => t.done), tRow, o.termine.length ? 'Alle Termine erledigt ✓' : o.kal ? 'Keine Termine.' : 'Noch keine Termine.', 4) + (o.kal ? '' : '<p class="hnote">Die Google-Termine kommen dazu, sobald dein Cockpit am PC heute offen war.</p>') + (zoom ? '<div class="hz">' + zoom + '</div>' : '') });
 
     const tdRow = t => { const l = t.lead && lead(t.lead); return hRow({ ref: 'data-todo="' + esc(t.id) + '"', tick: 'toggle', tap: 'edit', prio: t.prio, text: esc(t.text) + (l && !t.text.includes(l.name) ? ' <i>' + esc(l.name) + '</i>' : ''), plain: t.text, end: t.done ? '' : lateTx(t.due), done: t.done, later: 't-later' }); };
     h += hCard({ title: 'To-dos', go: 'todos', color: '#34d399', n: o.todos.length, body: hBody('h-todo', o.todos, tdRow, o.todosDone, tdRow, 'Nichts fällig ✓', 3, o.over > 1 ? '<button data-act="over-today">Überfällige auf heute</button>' : '') });
@@ -637,7 +645,7 @@
     if (habits().length) { const w = habitWeek(), g = habits().reduce((a, x) => a + (Number(x.goal) || 1), 0), n = habits().reduce((a, x) => a + Math.min(Number(w[x.id]) || 0, Number(x.goal) || 1), 0);
       h += hCard({ title: 'Wochenziele', go: 'ziele', color: '#34d399', n: n + ' / ' + g, sub: n >= g ? '<span class="ok">alle geschafft ✓</span>' : 'KW ' + isoWeek(now()).w, body: habitsHtml() }); }
     if (o.pays.length) h += hCard({ title: 'Zahlungen', go: 'zahlungen', color: '#fb923c', n: o.pays.length, sub: 'nächste 7 Tage', body: o.pays.map(p => hRow({ ref: 'data-id="' + esc(p.id) + '" data-k="payments"', tick: 'pay', tap: 'hh-item', text: esc(p.name) + ' <i>' + E(H.payAmount(st.h, p)) + '</i>', plain: p.name + ' bezahlt', end: hhDate(p.date) })).join('') });
-    return h + '<details class="grp" data-k="week"><summary><i></i>Nächste 7 Tage<small>ansehen</small></summary><div class="hw">' + weekAhead() + '</div></details>';
+    return h + '<details class="grp" data-k="week"><summary><i></i>Nächste 7 Tage<small>ansehen</small></summary><div class="hw">' + weekAhead() + '</div></details>' + (o.fragen ? '<p class="foot" style="text-align:left;padding-right:84px">' + o.fragen + (o.fragen === 1 ? ' offene Vault-Frage' : ' offene Vault-Fragen') + ' · im Check-up klären</p>' : '');
   }
   const todoFlt = t => { const f = st.todoFilter; return !f || (f === 'p1' ? (t.prio || 2) === 1 : f === 'claude' ? t.area === 'Claude' || t.by === 'claude' : t.goal === f); };
   function todoListHtml() {
@@ -1220,7 +1228,7 @@
       const s = [...document.querySelectorAll('#hhlist [data-cat]')].find(x => x.dataset.cat === a.dataset.v); if (s) s.scrollIntoView({ block: 'start' }); }
     else if (act === 'sub') subToggle(a.dataset.id);
     else if (act === 'subval') subValForm(a.dataset.id);
-    else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); localStorage.removeItem(LOST); Object.values(wait).forEach(w => { w.length = 0; }); st.c = st.l = st.h = st.p = null; badge(); showLogin(); } }
+    else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); localStorage.removeItem(LOST); Object.values(wait).forEach(w => { w.length = 0; }); st.c = st.l = st.h = st.p = st.note = null; badge(); showLogin(); } }
   });
   $('#fab').onclick = () => st.tab === 'leads' ? (st.leadMode === 'partner' ? pNewForm() : newLeadForm()) : todoDialog(null);
   if (CFG.chatUrl) { $('#chat').href = CFG.chatUrl; $('#chat').hidden = false; }
@@ -1232,9 +1240,10 @@
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (hiddenAt && idle() && (Date.now() - hiddenAt > 30 * 60000 || !isToday(hiddenAt))) { if (st.tab !== 'heute') goTab('heute'); else { render(); scrollTo(0, 0); } }
   });
-  document.addEventListener('visibilitychange', () => { if (idle() && Date.now() - st.loadedAt > 20000) loadAll(true); });
+  document.addEventListener('visibilitychange', () => { if (idle() && Date.now() - st.loadedAt > 5000) loadAll(true); });
   window.addEventListener('online', () => { if (st.c) loadAll(true); });
-  setInterval(() => { if (idle()) loadAll(true); }, 60000);
+  /* Selbst aktuell halten: „Heute“ alle 20 Sekunden, andere Ansichten jede Minute. Unveränderte Dateien werden dabei nicht neu geladen. */
+  setInterval(() => { if (idle() && Date.now() - st.loadedAt > (st.tab === 'heute' ? 19000 : 59000)) { render(); loadAll(true); } }, 20000);
   /* Nach unten ziehen = aktualisieren */
   (() => {
     const p = $('#ptr'); let y0 = null, dy = 0;
