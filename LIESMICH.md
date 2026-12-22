@@ -4,11 +4,16 @@ Web-App im Browser des Handys (auf den Startbildschirm legbar). Liest und änder
 OneDrive über Microsoft Graph, nach Anmeldung mit dem Microsoft-Konto. In diesem Ordner stehen nur Programmdateien,
 keine Daten – deshalb darf er öffentlich gehostet werden.
 
-Kann (überarbeitet 16.12.2026):
-- **Heute:** Kacheln (To-dos fällig, Leads fällig, Routinen, Wochenziele), Zoom-Räume, alles Fällige mit Knöpfen
-  (Leads, überfällige und heutige To-dos, „Alle auf heute“), Routinen, Wochenziele, die nächsten 7 Tage nach Tagen.
-  Lange Listen zeigen erst die ersten Einträge („weitere anzeigen“).
-- **To-dos:** Offen/Erledigt, Filter (Hoch, Ziele, Claude), Anlegen/Ändern/Löschen mit Datums-Schnellwahl.
+Kann (überarbeitet 22.12.2026):
+- **Heute:** Tagesliste zum Abhaken mit denselben Regeln und Zahlen wie „Heute“ am PC (`assets/heute.js`, hier `collect()` in
+  `app.js`; Änderungen immer an beiden Stellen): Tagesziele, Termine (mit Zoom-Räumen), To-dos, Leads, Partner, Routinen,
+  Wochenziele, Zahlungen der nächsten 7 Tage (nur ansehen), dazu „x von y geschafft“. Je Karte höchstens 3 bis 4 Einträge,
+  Rest und Erledigtes klappen auf. Kreis = abhaken, Text = öffnen, „morgen“ = verschieben. Die nächsten 7 Tage sind eingeklappt.
+  Haken an Tageszielen und Terminen stehen in `tag` (cockpit-daten.json), das PC-Cockpit führt sie je Haken zusammen.
+- **To-dos:** Suche, Offen/Erledigt, Filter (Hoch, Ziele, Claude), Anlegen/Ändern/Löschen mit Datums-Schnellwahl, mit einem
+  Kontakt der LeadBase verknüpfen (einmal abhaken oder verschieben gilt für beide).
+- **Rückgängig** gibt es nach jedem Abhaken, Verschieben, Löschen und jeder Änderung an Leads und Partnern. „Erledigt“ bei einem
+  Schritt hakt sofort ab und fragt danach nach dem nächsten Schritt.
 - **Leads (bearbeitbar):** Heute (Fällig, Rückstau, Demnächst), Pipeline, Service, Inaktiv, Suche. Detailblatt mit
   Erledigt → nächster Schritt, Verschieben (Morgen/+3/+7), Termin eintragen/ändern/ausgefallen, Termin hat stattgefunden
   (T1-Weg, T2 → T3 oder T2+, T3 → Service mit Wiedervorlage), Kontakt gehabt (+ nächster Schritt bzw. Wiedervorlage),
@@ -27,6 +32,9 @@ Kann (überarbeitet 16.12.2026):
 - **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat, Abmelden.
 - Zeigt beim Öffnen sofort den letzten Stand (Handy-Speicher `tk-handy-cache`, wird beim Abmelden gelöscht) und lädt
   dann nach; „offline, Stand …“ im Kopf, wenn das Laden scheitert. Nach unten ziehen = aktualisieren.
+- **Ohne Empfang:** Die App bleibt angemeldet und startet aus dem Speicher. Änderungen warten, solange sie offen ist
+  („offline, 2 Änderungen warten“), und werden danach gespeichert. Wird sie vorher geschlossen, sind sie verloren; die App
+  nennt sie beim nächsten Start.
 
 ## Stand
 Live seit 10.12.2026 unter https://krumreytobias.github.io/cockpit/ (Registrierung „Cockpit Handy“ im Azure-Verzeichnis von Tobias).
@@ -48,9 +56,12 @@ Live seit 10.12.2026 unter https://krumreytobias.github.io/cockpit/ (Registrieru
 - Testen am PC: Vorschau-Server starten und `http://localhost:8765/handy-app/index.html?lokal` öffnen
   (liest die Dateien vom PC, speichert nichts).
 - Speichern: Datei frisch laden, nur die eine Änderung anwenden, mit `If-Match` (eTag) hochladen, bei Konflikt
-  wiederholen. To-dos/Routinen einzeln mit `updatedAt`, Gelöschtes in `removed`, `savedAt` wird gesetzt – wie `todo.mjs`.
+  wiederholen. Je Datei läuft nur ein Speichern gleichzeitig, schnelle Haken werden zusammengefasst (`apply`/`flush` in
+  `app.js`). Änderungen laufen deshalb mehrfach (Anzeige, OneDrive, Wiederholung): feste Werte setzen, nie umschalten.
+  Unlesbare oder unvollständige Dateien werden nie überschrieben (`read` in `daten.js`). To-dos/Routinen einzeln mit `updatedAt`, Gelöschtes in `removed`, `savedAt` wird gesetzt – wie `todo.mjs`.
   Leads: Datei normalisieren, nur den einen Kontakt ändern und dessen `updatedAt` setzen (`leadDo` in `app.js`); das
   Cockpit am PC führt je Kontakt nach `updatedAt` zusammen.
+- Bei jedem Hochladen `?v=N` in `index.html` und `CACHE` in `sw.js` gemeinsam hochzählen.
 - Testen am PC mit Handy-Größe: Testbrowser auf „mobile“ stellen; `window.__handy` gibt Zugriff auf Zustand und Ansichten.
   Mit Beispieldaten testen (das Repo ist öffentlich, keine echten Finanzdaten in Screenshots oder Dateien): im Testbrowser
   `__handy.st.busy = true` (stoppt das Nachladen), dann `__handy.st.h = Haushalt.normalize({…})` und `__handy.goTab('haushalt')`.

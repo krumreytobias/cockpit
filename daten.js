@@ -24,10 +24,15 @@
       scope: SCOPE, state, code_challenge: b64url(await sha256(verifier)), code_challenge_method: 'S256' });
     location.assign(`${AUTH}/authorize?${q}`);
   }
+  /* Netzfehler (kein Empfang, OneDrive kurz gestört) erkennen: dann nie abmelden und nichts verwerfen, sondern später noch einmal. */
+  const netErr = msg => Object.assign(new Error(msg || 'Kein Internet.'), { net: true });
+  const http = (url, opt) => fetch(url, opt).catch(() => { throw netErr(); });
+  const busyStatus = s => s >= 500 || s === 429;
   async function tokenRequest(params) {
-    const r = await fetch(`${AUTH}/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    const r = await http(`${AUTH}/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: CFG.clientId, scope: SCOPE, ...params }) });
-    const j = await r.json();
+    if (busyStatus(r.status)) throw netErr('Microsoft antwortet gerade nicht.');
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error_description || j.error || 'Anmeldung fehlgeschlagen');
     setTok({ access: j.access_token, refresh: j.refresh_token || (getTok() || {}).refresh, exp: Date.now() + (j.expires_in - 120) * 1000 });
   }
@@ -42,20 +47,24 @@
     sessionStorage.removeItem('tk-handy-pkce');
     await tokenRequest({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: REDIRECT, code_verifier: saved.verifier });
   }
+  let renewing = null; // nur eine Verlängerung gleichzeitig, auch wenn mehrere Dateien parallel laden
   async function token() {
     const t = getTok();
     if (t && t.access && Date.now() < t.exp) return t.access;
-    if (t && t.refresh) { try { await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh }); return getTok().access; } catch { setTok(null); } }
-    return null;
+    if (!t || !t.refresh) return null;
+    renewing = renewing || tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh }).finally(() => { renewing = null; });
+    try { await renewing; return (getTok() || {}).access || null; }
+    catch (e) { if (e.net) throw e; setTok(null); return null; } // ohne Empfang angemeldet bleiben
   }
-  const signedIn = async () => LOKAL || !!(await token());
+  const signedIn = () => LOKAL || !!getTok();
   const logout = () => { setTok(null); localStorage.removeItem(FK); };
 
   async function gfetch(path, opt = {}) {
     const tk = await token();
     if (!tk) { const e = new Error('Bitte neu anmelden.'); e.login = true; throw e; }
-    const r = await fetch(path.startsWith('http') ? path : GRAPH + path, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + tk } });
+    const r = await http(path.startsWith('http') ? path : GRAPH + path, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + tk } });
     if (r.status === 401) { setTok(null); const e = new Error('Bitte neu anmelden.'); e.login = true; throw e; }
+    if (busyStatus(r.status)) throw netErr('OneDrive antwortet gerade nicht (' + r.status + ').');
     return r;
   }
   const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -71,13 +80,21 @@
     }
     return null;
   }
+  /* Unlesbare oder unvollständige Dateien nie weiterverwenden: So wird auch nie etwas darüber gespeichert. */
+  const NEED = { 'cockpit-daten.json': 'todos', 'leadbase-daten.json': 'leads', 'partner-daten.json': 'people' };
+  function read(name, txt) {
+    let d = null; try { d = JSON.parse(txt); } catch { /* unten */ }
+    if (!d || typeof d !== 'object' || (NEED[name] && !Array.isArray(d[NEED[name]]))) throw new Error('Die Datei ' + name + ' ist gerade nicht lesbar. Es wurde nichts überschrieben.');
+    return d;
+  }
   async function load(name) {
-    if (LOKAL) { const r = await fetch('../' + name, { cache: 'no-store' }); return r.ok ? { data: await r.json() } : null; }
+    if (LOKAL) { const r = await fetch('../' + name, { cache: 'no-store' }); return r.ok ? { data: read(name, await r.text()) } : null; }
     const it = await itemFor(name);
     if (!it) return null;
-    const r = await fetch(it['@microsoft.graph.downloadUrl'], { cache: 'no-store' });
+    const r = await http(it['@microsoft.graph.downloadUrl'], { cache: 'no-store' });
     if (!r.ok) throw new Error('Datei ließ sich nicht laden: ' + name);
-    return { id: it.id, etag: it.eTag, data: JSON.parse(await r.text()) };
+    const txt = await r.text().catch(() => { throw netErr(); });
+    return { id: it.id, etag: it.eTag, data: read(name, txt) };
   }
   /* Ändern: immer frisch laden, Änderung anwenden, nur speichern, wenn die Datei inzwischen nicht verändert wurde. */
   async function change(name, mutate) {

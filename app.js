@@ -1,5 +1,5 @@
 /* Handy-Cockpit: Ansichten und Bedienung. Daten liest/schreibt daten.js (OneDrive), Logik kommt aus lib/ (wie im Cockpit).
-   Aufbau: Heute (Überblick + Fälliges) · To-dos · Leads (Kunden und Partner-Pipeline, bearbeitbar wie am PC) · Ziele · Haushalt (nur lesen) · Mehr (Zoom, Links).
+   Aufbau: Heute (Tagesliste zum Abhaken wie am PC) · To-dos · Leads (Kunden und Partner-Pipeline, bearbeitbar wie am PC) · Ziele · Haushalt (nur lesen) · Mehr (Zoom, Links).
    Der letzte Stand liegt im Handy-Speicher (tk-handy-cache), damit die App sofort etwas zeigt und dann nachlädt. */
 (function () {
   'use strict';
@@ -11,7 +11,7 @@
   const TABS = ['heute', 'todos', 'leads', 'ziele', 'haushalt', 'mehr'];
   const TITLES = { heute: 'Heute', todos: 'To-dos', leads: 'Leads', ziele: 'Ziele', haushalt: 'Haushalt', mehr: 'Mehr' };
   const st = { tab: TABS.includes(localStorage.getItem('tk-handy-tab')) ? localStorage.getItem('tk-handy-tab') : 'heute',
-    c: null, l: null, h: null, p: null, loadedAt: 0, busy: false, err: false, todoView: 'offen', todoFilter: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
+    c: null, l: null, h: null, p: null, loadedAt: 0, busy: false, err: false, part: [], lost: [], todoView: 'offen', todoFilter: '', todoQ: '', leadView: 'heute', leadStage: '', leadQ: '', open: {},
     leadMode: localStorage.getItem('tk-handy-leadmode') === 'partner' ? 'partner' : 'kunden', pView: 'heute', pStage: '', pQ: '',
     hhView: 'overview', hhFilter: 'all', hhQ: '' };
   const PRIO = { 1: 'hoch', 2: 'mittel', 3: 'niedrig' };
@@ -35,6 +35,8 @@
   const goalName = id => (goals().find(g => g.id === id) || {}).title || '';
   const isoWeek = d => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day); const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return { y: t.getUTCFullYear(), w: Math.ceil(((t - y0) / 864e5 + 1) / 7) }; };
   const WK = () => { const w = isoWeek(now()); return w.y + '-W' + w.w; };
+  const clone = x => JSON.parse(JSON.stringify(x));
+  const isToday = ts => !!ts && R.key(new Date(ts)) === today();
   const lead = id => st.l && st.l.leads.find(x => x.id === id);
   const sec = (title, inner, cls = '', extra = '') => inner ? `<h3 class="${cls}">${title}${extra}</h3>${inner}` : '';
   const list = (arr, fn) => arr.length ? `<div class="list">${arr.map(fn).join('')}</div>` : '';
@@ -53,45 +55,94 @@
   function loadCache() {
     try { const x = JSON.parse(localStorage.getItem(CACHE)); if (!x || !x.c) return false; st.c = x.c; st.l = x.l; st.h = x.h; st.p = x.p || null; st.loadedAt = x.at || 0; return true; } catch (e) { return false; }
   }
+  const KEY = { [FILES.c]: 'c', [FILES.l]: 'l', [FILES.h]: 'h', [FILES.p]: 'p' };
+  const LABEL = { l: 'Leads', h: 'Haushalt', p: 'Partner' };
+  const norm = (key, d) => key === 'l' ? L.normalize(d) : key === 'p' ? P.normalize(d) : key === 'h' ? H.normalize(d) : d;
   async function loadAll(quiet) {
     if (st.busy) return;
     st.busy = true; $('#reload').classList.add('spin');
     try {
-      const [c, l, h, p] = await Promise.all([D.load(FILES.c), D.load(FILES.l).catch(() => null), D.load(FILES.h).catch(() => null), D.load(FILES.p).catch(() => null)]);
-      if (!c) throw new Error('Die Datei cockpit-daten.json wurde im OneDrive nicht gefunden.');
-      st.c = c.data; st.c.todos = st.c.todos || []; st.c.routines = st.c.routines || [];
-      st.l = l ? L.normalize(l.data) : null; st.h = h ? H.normalize(h.data) : null; st.p = p ? P.normalize(p.data) : null; st.loadedAt = Date.now(); st.err = false;
+      if (waiting()) { await Promise.all(Object.values(FILES).map(flush)); if (waiting()) return; } // erst speichern, was noch wartet
+      const s0 = seq;
+      /* Fehlt nur eine Nebendatei, bleibt deren letzter Stand stehen (statt „nicht gefunden“) */
+      const soft = f => D.load(f).then(x => x || { missing: true }).catch(e => { if (e.login) throw e; return { error: e }; });
+      const got = await Promise.all([FILES.c, FILES.l, FILES.h, FILES.p].map(soft)), c = got[0];
+      if (c.error) throw c.error;
+      if (c.missing) throw new Error('Die Datei cockpit-daten.json wurde im OneDrive nicht gefunden.');
+      if (seq !== s0 || running()) return; // inzwischen wurde etwas abgehakt: das Speichern liefert den frischen Stand
+      st.c = c.data; st.c.todos = st.c.todos || []; st.c.routines = st.c.routines || []; st.part = [];
+      ['l', 'h', 'p'].forEach((k, i) => { const g = got[i + 1]; if (g.error) st.part.push(LABEL[k]); else st[k] = g.missing ? null : norm(k, g.data); });
+      st.loadedAt = Date.now(); st.err = false;
       if (!D.LOKAL) saveCache();
       render();
     } catch (e) {
       if (e.login) return showLogin();
-      st.err = true; if (st.c) renderHead();
-      if (!quiet || !st.c) toast(navigator.onLine === false ? 'Kein Internet – du siehst den letzten Stand.' : e.message, null, true);
+      st.err = true; if (st.c) renderHead(); else showRetry(e.message);
+      if (!quiet && st.c) toast(e.net ? 'Kein Internet. Du siehst den letzten Stand.' : e.message, null, true);
     } finally { st.busy = false; $('#reload').classList.remove('spin'); }
   }
-  /* Ändern: sofort anzeigen, dann im OneDrive speichern (dort frisch geladen und nur die eine Änderung angewendet). */
-  async function apply(file, mutate, msg, undo) {
-    const key = file === FILES.c ? 'c' : file === FILES.l ? 'l' : file === FILES.p ? 'p' : 'h';
-    if (!st[key]) return toast('Datei nicht geladen.', null, true);
-    mutate(st[key]); render();
-    try {
-      const r = await D.change(file, mutate);
-      if (r.data) st[key] = key === 'l' ? L.normalize(r.data) : key === 'p' ? P.normalize(r.data) : key === 'h' ? H.normalize(r.data) : r.data;
-      if (!r.lokal) { st.err = false; saveCache(); }
-      render();
-      if (msg) toast(r.lokal ? msg + ' (Testmodus, nicht gespeichert)' : msg, undo);
-    } catch (e) {
-      if (e.login) return showLogin();
-      toast(navigator.onLine === false ? 'Kein Internet – nicht gespeichert.' : e.message, null, true); loadAll(true);
-    }
+  /* Ändern: sofort anzeigen und melden, dann im OneDrive speichern (dort frisch geladen, nur die eigenen Änderungen angewendet).
+     Je Datei läuft immer nur ein Speichern; schnelle Haken hintereinander werden zusammen gespeichert. Ohne Empfang warten sie, solange die App offen ist. */
+  const wait = { c: [], l: [], h: [], p: [] }, runs = {}, LOST = 'tk-handy-wartet';
+  let seq = 0;
+  const waiting = () => Object.values(wait).reduce((n, a) => n + a.length, 0);
+  const running = () => Object.values(runs).some(Boolean);
+  function noteWaiting() { // falls die App vorher geschlossen wird: beim nächsten Start ehrlich sagen, was fehlt
+    if (D.LOKAL) return;
+    const t = Object.values(wait).flat().map(j => j.msg).filter(Boolean);
+    try { if (waiting()) localStorage.setItem(LOST, JSON.stringify(t)); else localStorage.removeItem(LOST); } catch (e) { /* Speicher voll */ }
   }
-  /* Ein Lead ändern: Datei normalisieren, Änderung anwenden, updatedAt setzen (das Cockpit am PC führt je Kontakt nach updatedAt zusammen). */
-  function leadDo(id, fn, msg) {
+  function apply(file, mutate, msg, undo, label) {
+    const key = KEY[file];
+    if (!st[key]) return toast('Datei nicht geladen.', null, true);
+    mutate(st[key]); wait[key].push({ mutate, msg: label || msg || '' }); seq++; noteWaiting();
+    render(); if (msg) toast(msg, undo);
+    flush(file);
+  }
+  async function flush(file) {
+    const key = KEY[file]; if (runs[key] || !wait[key].length) return;
+    runs[key] = true;
+    try {
+      while (wait[key].length) {
+        const batch = wait[key].slice();
+        const r = await D.change(file, d => batch.map(j => j.mutate(d) !== false).some(Boolean));
+        wait[key].splice(0, batch.length); noteWaiting();
+        if (r.data) { const nd = norm(key, r.data); wait[key].forEach(j => j.mutate(nd)); st[key] = nd; }
+        if (!r.lokal) { st.err = false; if (!waiting()) saveCache(); }
+      }
+    } catch (e) {
+      if (e.login) return showLogin('Bitte neu anmelden, die letzte Änderung ist noch nicht gespeichert.');
+      if (e.net) st.err = true;
+      else { wait[key] = []; noteWaiting(); toast('Nicht gespeichert: ' + e.message, null, true); setTimeout(() => loadAll(true), 50); }
+    } finally { runs[key] = false; if ($('#login') == null) render(); }
+  }
+  /* Einen Kontakt auf einen gemerkten Stand zurücksetzen (Rückgängig); neuere Verlaufseinträge gelten als gelöscht */
+  function restore(file, box, copy) {
+    apply(file, d => {
+      const n = norm(KEY[file], d), i = n ? n[box].findIndex(x => x.id === copy.id) : -1; if (i < 0) return false;
+      const back = clone(copy); n[box][i].log.forEach(e => { if (!back.log.some(x => x.id === e.id)) n.removed[e.id] = Date.now(); });
+      back.updatedAt = Date.now(); n[box][i] = back; d.version = 1; d[box] = n[box]; d.removed = n.removed;
+    });
+  }
+  function todosRestore(copies) {
+    if (!copies.length) return;
+    apply(FILES.c, d => { let n = 0; copies.forEach(c => { const i = (d.todos || []).findIndex(t => t.id === c.id); if (i >= 0) { d.todos[i] = { ...clone(c), updatedAt: Date.now() }; n++; } }); return n > 0; });
+  }
+  /* Ein Lead ändern: Datei normalisieren, Änderung anwenden, updatedAt setzen (das Cockpit am PC führt je Kontakt nach updatedAt zusammen).
+     Verknüpfte To-dos ziehen mit: o.done = Schritt erledigt, sonst folgen sie dem geänderten Schritt; o.solo = To-dos nicht anfassen.
+     Liefert die Rückgängig-Funktion. */
+  function leadDo(id, fn, msg, o = {}) {
+    const l = lead(id); if (!l) return () => {};
+    const copy = clone(l), old = copy.next, tds = o.solo ? [] : clone(st.c.todos.filter(t => !t.done && t.lead === id));
+    const undo = () => { restore(FILES.l, 'leads', copy); todosRestore(tds); toast('Zurückgenommen'); };
+    if (o.done) linkedDone(l);
     apply(FILES.l, d => {
-      const n = L.normalize(d); const l = n && n.leads.find(x => x.id === id); if (!l) return false;
-      if (fn(l) === false) return false;
-      l.updatedAt = Date.now(); d.version = 1; d.leads = n.leads; d.removed = n.removed;
-    }, msg);
+      const n = L.normalize(d); const x = n && n.leads.find(y => y.id === id); if (!x) return false;
+      if (fn(x) === false) return false;
+      x.updatedAt = Date.now(); d.version = 1; d.leads = n.leads; d.removed = n.removed;
+    }, msg, undo, msg && msg + ' (' + copy.name + ')');
+    if (!o.done && !o.solo) linkedFollow(id, old);
+    return undo;
   }
 
   /* ---------- Blatt (Dialog von unten) und Datums-Schnellwahl ---------- */
@@ -140,24 +191,41 @@
   }
   const todoItem = (t, compact) => {
     const T = today();
-    const meta = [t.due ? (t.due < T && !t.done ? `<span class="red">${esc(when(t.due))}</span>` : esc(when(t.due))) : '', esc(t.area), esc(goalName(t.goal))].filter(Boolean).join(' · ');
+    const meta = [t.due ? (t.due < T && !t.done ? `<span class="red">${esc(when(t.due))}</span>` : esc(when(t.due))) : '', esc(t.area), esc(goalName(t.goal)), t.lead && lead(t.lead) ? '<span class="cy">' + esc(lead(t.lead).name) + '</span>' : ''].filter(Boolean).join(' · ');
     return `<div class="item${t.done ? ' done' : ''}" data-todo="${esc(t.id)}"><button class="check p${t.prio || 2}${t.done ? ' on' : ''}" data-act="toggle" aria-label="erledigt">${I.check}</button>
       <div class="body tap" data-act="edit"><div class="tx">${esc(t.text)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}${t.notes && compact !== true ? `<div class="note clamp">${esc(t.notes)}</div>` : ''}</div></div>`;
   };
-  const todoShort = t => todoItem(t, true);
-  /* Liste mit „weitere anzeigen“, damit „Heute“ kurz bleibt */
-  const more = (key, arr, fn, n) => { if (st.open[key] || arr.length <= n + 1) return list(arr, fn); return list(arr.slice(0, n), fn) + `<button class="mini" style="width:100%;margin-top:6px" data-act="more" data-v="${key}">${arr.length - n} weitere anzeigen</button>`; };
   function toggleTodo(id) {
     const t0 = st.c.todos.find(t => t.id === id); if (!t0) return;
-    const to = !t0.done;
+    const to = !t0.done, t1 = clone(t0);
     const set = v => d => { const t = (d.todos || []).find(x => x.id === id); if (!t) return false; t.done = v; t.doneAt = v ? Date.now() : 0; t.updatedAt = Date.now(); };
-    apply(FILES.c, set(to), to ? 'Erledigt ✓' : 'Wieder offen', () => apply(FILES.c, set(!to), 'Zurückgenommen'));
+    /* Verknüpfter Kontakt (todo.lead): einmal abhaken gilt für beide, siehe lib/leads-rechnen.js */
+    const l = to && t0.lead ? lead(t0.lead) : null, copy = l ? clone(l) : null;
+    const undo = () => { apply(FILES.c, set(!to), 'Zurückgenommen'); if (copy) restore(FILES.l, 'leads', copy); };
+    if (l) leadDo(l.id, l2 => { L.todoDone(l2, t1); }, '', { solo: true });
+    apply(FILES.c, set(to), to ? 'Erledigt ✓' + (l ? ' (auch bei ' + l.name + ')' : '') : 'Wieder offen', undo, (to ? 'Erledigt: ' : 'Wieder offen: ') + t0.text);
+    if (l && L.needsStep(lead(l.id))) stepForm(l.id, { text: t0.text, undo });
+  }
+  /* Auf einen Tag verschieben (einzeln oder „Alle auf heute“); ist das To-do der nächste Schritt eines Kontakts, wandert der mit */
+  function moveTodos(ids, date, msg) {
+    const tds = st.c.todos.filter(t => ids.includes(t.id) && !t.done); if (!tds.length) return;
+    const copies = clone(tds), leads = tds.map(t => t.lead && lead(t.lead)).filter((l, i) => l && L.sameStep(tds[i], l) && l.next.date !== date).map(clone);
+    apply(FILES.c, d => { let n = 0; (d.todos || []).forEach(t => { if (ids.includes(t.id) && !t.done) { t.due = date; t.updatedAt = Date.now(); n++; } }); return n > 0; },
+      msg, () => { todosRestore(copies); leads.forEach(l => restore(FILES.l, 'leads', l)); toast('Zurückgenommen'); });
+    leads.forEach(l => leadDo(l.id, l2 => L.postpone(l2, date), '', { solo: true }));
+  }
+  /* Schritt beim Kontakt erledigt: verknüpfte To-dos mit abhaken. Schritt geändert: To-dos folgen. (vor bzw. nach der Änderung aufrufen) */
+  function linkedDone(l) {
+    const ids = L.stepTodos(st.c.todos, l).map(t => t.id); if (!ids.length) return;
+    apply(FILES.c, d => { let n = 0; (d.todos || []).forEach(t => { if (ids.includes(t.id) && !t.done) { t.done = true; t.doneAt = t.updatedAt = Date.now(); n++; } }); if (!n) return false; });
+  }
+  function linkedFollow(id, old) {
+    const l = lead(id); if (!l || !st.c.todos.some(t => !t.done && t.lead === id && t.leadStep && t.leadStep === old.text)) return;
+    const now2 = clone(l); apply(FILES.c, d => { if (!L.syncTodos(d.todos, now2, old).length) return false; });
   }
   function overdueToToday() {
-    const ids = groupTodos(openTodos()).over.map(t => t.id); if (!ids.length) return;
-    const T = today();
-    apply(FILES.c, d => { let n = 0; (d.todos || []).forEach(t => { if (ids.includes(t.id) && !t.done) { t.due = T; t.updatedAt = Date.now(); n++; } }); if (!n) return false; },
-      ids.length + (ids.length === 1 ? ' Aufgabe' : ' Aufgaben') + ' auf heute gelegt');
+    const ids = groupTodos(openTodos()).over.map(t => t.id);
+    moveTodos(ids, today(), ids.length + (ids.length === 1 ? ' Aufgabe' : ' Aufgaben') + ' auf heute gelegt');
   }
   function todoDialog(id) {
     const t = id ? st.c.todos.find(x => x.id === id) : null;
@@ -169,6 +237,7 @@
       <div class="field"><span>Priorität</span>${segf('prio', [[1, 'hoch'], [2, 'mittel'], [3, 'niedrig']], v.prio || 2)}</div>
       <div class="two"><label class="field"><span>Bereich</span><input name="area" list="areas" value="${esc(v.area)}"><datalist id="areas">${areas.map(a => `<option value="${esc(a)}">`).join('')}</datalist></label>
       <label class="field"><span>Ziel</span><select name="goal"><option value="">–</option>${goals().map(g => `<option value="${esc(g.id)}"${g.id === v.goal ? ' selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label></div>
+      ${st.l ? `<label class="field"><span>Kontakt in der LeadBase (einmal abhaken gilt für beide)</span><select name="lead"><option value="">Kein Kontakt</option>${st.l.leads.filter(l => l.id === v.lead || l.stage !== 'absage').sort((a, b) => a.name.localeCompare(b.name, 'de')).map(l => `<option value="${esc(l.id)}"${l.id === v.lead ? ' selected' : ''}>${esc(l.name)}${l.next.text ? ': ' + esc(l.next.text.slice(0, 40)) : ''}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Notiz</span><textarea name="notes" rows="2">${esc(v.notes)}</textarea></label>
       <div class="actions">${t ? '<button type="button" class="btn danger" data-del>Löschen</button>' : ''}<button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Speichern</button></div></form>`, d => {
       const f = d.querySelector('form');
@@ -176,17 +245,23 @@
       const del = f.querySelector('[data-del]');
       if (del) del.onclick = () => {
         if (!confirm('Dieses To-do löschen?')) return;
-        d.close();
-        apply(FILES.c, x => { const before = (x.todos || []).length; x.todos = (x.todos || []).filter(y => y.id !== id); if (x.todos.length === before) return false; x.removed = x.removed || {}; x.removed[id] = Date.now(); }, 'Gelöscht');
+        d.close(); const gone = clone(t);
+        apply(FILES.c, x => { const before = (x.todos || []).length; x.todos = (x.todos || []).filter(y => y.id !== id); if (x.todos.length === before) return false; x.removed = x.removed || {}; x.removed[id] = Date.now(); }, 'Gelöscht',
+          () => apply(FILES.c, x => { if (x.todos.some(y => y.id === id)) return false; if (x.removed) delete x.removed[id]; x.todos.unshift({ ...gone, updatedAt: Date.now() }); }, 'Wieder da'));
       };
       f.onsubmit = e => {
         e.preventDefault();
         const fv = formVals(f); if (!fv.text) return;
         const vals = { text: fv.text, prio: Number(segv(f, 'prio')) || 2, due: fv.due, area: fv.area, goal: fv.goal, notes: fv.notes };
         d.close();
-        if (t) apply(FILES.c, x => { const y = (x.todos || []).find(z => z.id === id); if (!y) return false; Object.assign(y, vals, { updatedAt: Date.now() }); }, 'Gespeichert');
+        const link = 'lead' in fv && fv.lead !== (v.lead || '') ? { l: clone(lead(fv.lead) || null) } : null; // Verknüpfung geändert
+        if (t) {
+          const l = !link && t.lead && lead(t.lead), follow = l && vals.due && L.sameStep(t, l) && l.next.date !== vals.due;
+          apply(FILES.c, x => { const y = (x.todos || []).find(z => z.id === id); if (!y) return false; Object.assign(y, vals, { updatedAt: Date.now() }); if (link) L.linkTodo(y, link.l); }, 'Gespeichert');
+          if (follow) leadDo(l.id, l2 => L.postpone(l2, vals.due), '', { solo: true });
+        }
         else {
-          const n = Date.now(), nt = { id: 'm' + n.toString(36), ...vals, done: false, doneAt: 0, createdAt: n, updatedAt: n, by: '' };
+          const n = Date.now(), nt = { id: 'm' + n.toString(36), ...vals, done: false, doneAt: 0, createdAt: n, updatedAt: n, by: '' }; if (link) L.linkTodo(nt, link.l);
           apply(FILES.c, x => { x.todos = x.todos || []; if (x.todos.some(y => y.id === nt.id)) return false; const y = { ...nt }; if (!y.due) y.order = Math.max(0, ...x.todos.map(z => Number(z.order) || 0)) + 1; x.todos.unshift(y); }, 'To-do angelegt');
         }
       };
@@ -195,19 +270,26 @@
 
   /* ---------- Rollierende Aufgaben und Wochenziele ---------- */
   const rank = { overdue: 0, due: 1, ok: 2 };
-  const openRoutines = () => st.c.routines.map(t => [t, R.status(t, now())]).filter(([, s]) => s.state !== 'ok')
+  const paused = t => /PAUSIERT/i.test(t.notes || ''); // pausierte Routinen zählen nicht (wie am PC)
+  const openRoutines = () => st.c.routines.filter(t => !paused(t)).map(t => [t, R.status(t, now())]).filter(([, s]) => s.state !== 'ok')
     .sort(([a, x], [b, y]) => rank[x.state] - rank[y.state] || y.late - x.late || (a.prio || 2) - (b.prio || 2));
-  const routineItem = ([t, s]) => {
-    const stx = s.state === 'overdue' ? `<span class="red">überfällig${s.late > 1 ? ' seit ' + s.late + ' Tagen' : ' seit gestern'}</span>` : s.end !== s.start ? 'fällig bis ' + esc(when(s.end)) : 'heute fällig';
-    return `<div class="item" data-routine="${esc(t.id)}"><button class="check p${t.prio || 2}" data-act="rdone" aria-label="abhaken">${I.check}</button>
-      <div class="body"><div class="tx">${esc(t.text)}</div><div class="meta">${stx} · ${esc(R.describe(t.rule))}</div></div></div>`;
-  };
+  function routineSheet(id) {
+    const t = st.c.routines.find(x => x.id === id); if (!t) return;
+    const s = R.status(t, now()), last = (t.log || []).slice(-1)[0];
+    sheet(`<div data-routine="${esc(t.id)}"><h2>${esc(t.text)}</h2><p class="meta">${esc(R.describe(t.rule))}${t.area ? ' · ' + esc(t.area) : ''}</p>
+      <div class="card hh-tbl"><div class="hh-row"><span>Stand</span><b>${s.state === 'overdue' ? '<span class="red">überfällig seit ' + esc(when(s.end)) + '</span>' : s.state === 'due' ? 'fällig ' + esc(when(s.end)) : 'erledigt, wieder ' + esc(when(s.next))}</b></div>
+      <div class="hh-row"><span>Zuletzt erledigt</span><b>${last && last.at ? esc(when(R.key(new Date(last.at)))) : 'noch nie'}</b></div></div>
+      ${t.notes ? `<h3>Notiz</h3><p class="note" style="color:var(--mute);font-size:14px;margin:0">${esc(t.notes)}</p>` : ''}
+      <div class="actions"><button class="btn" data-close>Schließen</button>${s.state !== 'ok' ? '<button class="btn main" data-act="rdone">Abhaken</button>' : ''}</div></div>`);
+  }
   function routineDone(id) {
     const done = d => { const t = (d.routines || []).find(x => x.id === id); if (!t) return false; const s = R.status(t, now()); if (s.state === 'ok') return false;
       t.doneFor = s.occ; t.log = (t.log || []).concat({ for: s.occ, at: Date.now() }).slice(-30); t.updatedAt = Date.now(); };
     const undo = d => { const t = (d.routines || []).find(x => x.id === id); if (!t || !(t.log || []).length) return false;
       t.log.pop(); t.doneFor = t.log.length ? t.log[t.log.length - 1].for : ''; t.updatedAt = Date.now(); };
-    apply(FILES.c, done, 'Abgehakt ✓', () => apply(FILES.c, undo, 'Zurückgenommen'));
+    const r = st.c.routines.find(x => x.id === id);
+    if (r && R.status(r, now()).state === 'ok') return apply(FILES.c, undo, 'Wieder offen', () => apply(FILES.c, done, 'Abgehakt ✓'));
+    apply(FILES.c, done, 'Abgehakt ✓', () => apply(FILES.c, undo, 'Zurückgenommen'), 'Abgehakt: ' + (r ? r.text : ''));
   }
   const habits = () => (st.c.board && st.c.board.habits) || [];
   const habitWeek = () => (st.c.progress && st.c.progress.weeks && st.c.progress.weeks[WK()]) || {};
@@ -220,10 +302,13 @@
         <div class="dots">${Array.from({ length: g }, (_, i) => `<button data-act="habit" data-i="${i}" class="${i < n ? 'on' : ''}" aria-label="${i + 1}"></button>`).join('')}</div></div>`;
     }).join('') + '</div>';
   }
+  /* Zeitstempel je Haken: PC und Handy überschreiben sich so nicht gegenseitig */
+  const stampP = (d, k) => { d.progress.at = d.progress.at || {}; d.progress.at[k] = Date.now(); };
   function tickHabit(hid, i) {
-    const key = WK();
-    apply(FILES.c, d => { d.progress = d.progress || {}; d.progress.weeks = d.progress.weeks || {}; const w = d.progress.weeks[key] = d.progress.weeks[key] || {};
-      const cur = Number(w[hid]) || 0; w[hid] = i < cur ? i : i + 1; w._h = ((d.board && d.board.habits) || []).map(h => ({ id: h.id, title: h.title, goal: h.goal })); }, 'Wochenziel aktualisiert');
+    const key = WK(), n0 = Number(habitWeek()[hid]) || 0, val = i < n0 ? i : i + 1, h = habits().find(x => x.id === hid) || {};
+    const set = v => d => { d.progress = d.progress || {}; d.progress.weeks = d.progress.weeks || {}; const w = d.progress.weeks[key] = d.progress.weeks[key] || {};
+      w[hid] = v; stampP(d, 'w:' + key + ':' + hid); w._h = ((d.board && d.board.habits) || []).map(h => ({ id: h.id, title: h.title, goal: h.goal })); };
+    apply(FILES.c, set(val), `${h.title || 'Wochenziel'}: ${val} von ${Number(h.goal) || 1}`, () => apply(FILES.c, set(n0), 'Zurückgenommen'));
   }
 
   /* ---------- Leads: Anzeige ---------- */
@@ -231,7 +316,7 @@
   const meetLabel = l => (L.MEETINGS.includes(l.stage) ? 'Termin ' + L.SHORT[l.stage] + (l.stage === 't2' && l.t2plus ? '+' : '') : 'Kontakt');
   function leadLine(l) {
     const T = today();
-    if (isPipe(l) && l.date) return `<div class="next${l.date < T ? ' red' : l.date === T ? ' cy' : ''}">${esc(meetLabel(l))}: ${esc(when(l.date))}${l.time ? ' ' + esc(l.time) : ''}${l.date < T ? ' – stattgefunden?' : ''}</div>`;
+    if (isPipe(l) && l.date) return `<div class="next${l.date < T ? ' red' : l.date === T ? ' cy' : ''}">${esc(meetLabel(l))}: ${esc(when(l.date))}${l.time ? ' ' + esc(l.time) : ''}${l.date < T ? ', stattgefunden?' : ''}</div>`;
     if (l.next && l.next.text) {
       const c = l.next.date && l.next.date < T ? ' red' : l.next.date === T ? ' cy' : '';
       return `<div class="next${c}">→ ${esc(l.next.text)}${l.next.date ? ' · ' + esc(when(l.next.date)) + (l.next.time ? ' ' + esc(l.next.time) : '') : ''}</div>`;
@@ -290,34 +375,37 @@
   function bindBack(d) { d.querySelectorAll('[data-back]').forEach(b => { b.onclick = e => { e.preventDefault(); leadSheet(b.dataset.back); }; }); }
   const timeField = (name, v) => `<label class="field"><span>Uhrzeit (optional)</span><input type="time" name="${name}" value="${esc(v)}"></label>`;
 
-  /* Nächsten Schritt setzen; afterDone = vorher wurde der alte Schritt erledigt */
-  function stepForm(id, afterDone) {
+  /* Schritt erledigt: sofort abhaken (auch das verknüpfte To-do), dann nach dem nächsten fragen */
+  function leadStepDone(id) {
+    const l = lead(id); if (!l || !l.next.text) return;
+    const text = l.next.text, undo = leadDo(id, l2 => l2.next.text === text && L.doneNext(l2), 'Erledigt ✓', { done: true });
+    stepForm(id, { text, undo });
+  }
+  /* Knöpfe unter „Wie geht’s weiter?“ (Kunden und Partner) */
+  const afterBtns = '<div class="actions" style="margin-top:8px"><button type="button" class="btn quiet" data-undo>Rückgängig, doch nicht erledigt</button></div>';
+  function bindAfter(d, after) { const u = d.querySelector('[data-undo]'); if (u) u.onclick = () => { d.close(); after.undo(); }; }
+  /* Nächsten Schritt setzen; after = { text, undo }: vorher wurde ein Schritt erledigt */
+  function stepForm(id, after) {
     const l = lead(id); if (!l) return;
-    const n = afterDone ? { text: '', date: plus(3), time: '' } : l.next;
-    sheet(`<form><h2>${afterDone ? 'Erledigt ✓ – wie geht’s weiter?' : 'Nächster Schritt'}</h2><p class="meta">${esc(l.name)}${afterDone ? ' · ' + esc(l.next.text) : ''}</p>
+    const n = after ? { text: '', date: plus(3), time: '' } : l.next;
+    sheet(`<form><h2>${after ? 'Erledigt ✓ Wie geht’s weiter?' : 'Nächster Schritt'}</h2><p class="meta">${esc(l.name)}${after ? ' · ' + esc(after.text) : ''}</p>
       <label class="field" style="margin-top:12px"><span>Was ist der nächste Schritt?</span><input name="text" value="${esc(n.text)}" placeholder="z. B. Anrufen, Termin ausmachen"></label>
       ${qdField('Wann?', 'date', n.date)}${timeField('time', n.time)}
-      <div class="actions">${afterDone ? '<button type="button" class="btn" data-nofollow>Kein weiterer Schritt</button>' : back(id)}<button class="btn main">Speichern</button></div>
-      ${!afterDone && l.next.text ? '<div class="actions" style="margin-top:8px"><button type="button" class="btn danger" style="flex:1" data-rm>Schritt entfernen</button></div>' : ''}</form>`, d => {
-      bindBack(d);
+      <div class="actions">${after ? '<button type="button" class="btn" data-close>Kein weiterer Schritt</button>' : back(id)}<button class="btn main">Speichern</button></div>${after ? afterBtns : ''}
+      ${!after && l.next.text ? '<div class="actions" style="margin-top:8px"><button type="button" class="btn danger" style="flex:1" data-rm>Schritt entfernen</button></div>' : ''}</form>`, d => {
+      bindBack(d); if (after) bindAfter(d, after);
       const f = d.querySelector('form'); setTimeout(() => f.text.focus(), 250);
-      const done = l2 => { if (afterDone) L.doneNext(l2); };
-      const nf = d.querySelector('[data-nofollow]');
-      if (nf) nf.onclick = () => { d.close(); leadDo(id, l2 => { if (!L.doneNext(l2)) return false; }, 'Erledigt ✓'); };
       const rm = d.querySelector('[data-rm]');
-      if (rm) rm.onclick = () => { d.close(); leadDo(id, l2 => { if (!L.setNext(l2, '')) return false; }, 'Schritt entfernt'); };
+      if (rm) rm.onclick = () => { d.close(); leadDo(id, l2 => L.setNext(l2, ''), 'Schritt entfernt'); };
       f.onsubmit = e => {
-        e.preventDefault(); const v = formVals(f);
-        if (!v.text && !afterDone) { f.text.focus(); return; }
-        d.close();
-        leadDo(id, l2 => { done(l2); if (v.text) L.setNext(l2, v.text, v.date, v.time); }, afterDone ? (v.text ? 'Erledigt ✓ · nächster Schritt geplant' : 'Erledigt ✓') : 'Nächster Schritt gespeichert');
+        e.preventDefault(); const v = formVals(f); if (!v.text) { f.text.focus(); return; }
+        d.close(); leadDo(id, l2 => L.setNext(l2, v.text, v.date, v.time), 'Nächster Schritt gespeichert');
       };
     });
   }
   function postpone(id, n) {
     const l = lead(id); if (!l || !l.next.text) return;
-    const date = plus(n);
-    leadDo(id, l2 => { if (!L.postpone(l2, n)) return false; }, 'Verschoben auf ' + when(date));
+    const date = plus(n); leadDo(id, l2 => L.postpone(l2, date), 'Verschoben auf ' + when(date));
   }
   function meetForm(id) {
     const l = lead(id); if (!l) return;
@@ -341,13 +429,13 @@
     if (s === 't2') extra = `<div class="field"><span>Wie geht es weiter?</span>${segf('t2', [['t3', 'Weiter zu T3'], ['t2plus', 'T2+ nötig']], 't3')}</div>
       <label class="tick" data-only="t3"><input type="checkbox" name="mail"${l.mailSent ? ' checked' : ''}> Konzept-Mail ist verschickt</label>`;
     if (s === 't3') extra = `${qdField('Wiedervorlage (Service)', 'svc', L.addDays(today(), 90))}<label class="field"><span>Thema der Wiedervorlage</span><input name="topic" placeholder="z. B. Jahresgespräch"></label>`;
-    const nextMeet = s !== 't3' && nx ? `<h3>Nächster Termin (${esc(L.SHORT[s === 't2' ? 't3' : nx] || '')}) – falls schon bekannt</h3>${qdField('Datum', 'date', '', true)}${timeField('time', '')}` : '';
+    const nextMeet = s !== 't3' && nx ? `<h3>Nächster Termin (${esc(L.SHORT[s === 't2' ? 't3' : nx] || '')}), falls schon bekannt</h3>${qdField('Datum', 'date', '', true)}${timeField('time', '')}` : '';
     sheet(`<form><h2>${esc(L.MEETINGS.includes(s) ? L.SHORT[s] + ' hat stattgefunden' : 'Weiter zu ' + L.NAME[nx])}</h2><p class="meta">${esc(l.name)}</p>
       <div style="margin-top:12px">${extra}</div><div data-nm>${nextMeet}</div>
       <div class="actions">${back(id)}<button class="btn main">Speichern</button></div></form>`, d => {
       bindBack(d);
       const f = d.querySelector('form'), sg = f.querySelector('.segf[data-name="t2"]');
-      if (sg) { const upd = () => { const t3 = sg.dataset.v === 't3'; f.querySelector('[data-only="t3"]').hidden = !t3; f.querySelector('[data-nm] h3').textContent = t3 ? 'Nächster Termin (T3) – falls schon bekannt' : 'Termin für T2+ – falls schon bekannt'; }; sg.addEventListener('change', upd); upd(); }
+      if (sg) { const upd = () => { const t3 = sg.dataset.v === 't3'; f.querySelector('[data-only="t3"]').hidden = !t3; f.querySelector('[data-nm] h3').textContent = t3 ? 'Nächster Termin (T3), falls schon bekannt' : 'Termin für T2+, falls schon bekannt'; }; sg.addEventListener('change', upd); upd(); }
       f.onsubmit = e => {
         e.preventDefault(); const v = formVals(f), opt = {};
         if (s === 't1') opt.via = segv(f, 'via');
@@ -427,7 +515,7 @@
   /* ---------- Ansichten ---------- */
   function weekAhead() {
     const T = today(), end = plus(7), ev = [];
-    openTodos().forEach(t => { if (t.due > T && t.due <= end) ev.push({ d: t.due, t: '', x: t.text, k: 'todo', id: t.id }); });
+    openTodos().forEach(t => { if (t.lead && lead(t.lead) && L.sameStep(t, lead(t.lead))) return; if (t.due > T && t.due <= end) ev.push({ d: t.due, t: '', x: t.text, k: 'todo', id: t.id }); });
     if (st.l) st.l.leads.forEach(l => {
       if (l.inactive) return;
       if (isPipe(l) && l.date > T && l.date <= end) ev.push({ d: l.date, t: l.time, x: meetLabel(l) + ' · ' + l.name, k: 'meet', id: l.id });
@@ -445,47 +533,128 @@
     return z.length ? `<div class="zoom">${z.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${I.video}${esc(x.name)}</a>`).join('')}</div>` : '';
   }
   function counts() {
-    const g = groupTodos(openTodos()), lc = st.l ? L.calc(st.l, today()) : null, pc = st.p ? P.calc(st.p, today()) : null, hs = habits(), w = habitWeek();
-    return { g, lc, pc, todo: g.over.length + g.today.length, over: g.over.length, lead: (lc ? lc.agenda.length : 0) + (pc ? pc.agenda.length : 0), backlog: lc ? lc.backlog.length : 0,
-      rout: openRoutines().length, hDone: hs.reduce((a, h) => a + Math.min(Number(w[h.id]) || 0, Number(h.goal) || 1), 0), hGoal: hs.reduce((a, h) => a + (Number(h.goal) || 1), 0) };
+    const g = groupTodos(openTodos()), lc = st.l ? L.calc(st.l, today()) : null, pc = st.p ? P.calc(st.p, today()) : null;
+    return { todo: g.over.length + g.today.length, lead: (lc ? lc.agenda.length : 0) + (pc ? pc.agenda.length : 0) };
   }
+
+  /* ---------- Heute: Tagesliste zum Abhaken (gleiche Regeln wie assets/heute.js am PC) ----------
+     Tagesziele und Termine kommen aus dem Block c.heute (schreibt Claude im Check-up), ihre Haken stehen getrennt in c.tag.
+     Ist ein To-do genau der nächste Schritt eines Kontakts, steht es nur bei den Leads. */
+  const tagOn = k => { const t = st.c.tag; return !!(t && t.datum === today() && t.items && t.items[k] && t.items[k].on); };
+  function tagToggle(k) {
+    const T = today(), on = !tagOn(k), name = k.slice(2);
+    const set = v => d => { if (!d.tag || d.tag.datum !== T || !d.tag.items) d.tag = { datum: T, items: {} }; d.tag.items[k] = { on: v, at: Date.now() }; };
+    apply(FILES.c, set(on), on ? 'Geschafft ✓' : 'Wieder offen', () => apply(FILES.c, set(!on), 'Zurückgenommen'), (on ? 'Geschafft: ' : 'Wieder offen: ') + name);
+  }
+  const logDone = arr => arr.flatMap(x => (x.log || []).filter(e => e.date === today() && e.kind === 'step' && /^Erledigt:|^Kontakt gehabt|stattgefunden/.test(e.text)).map(e => ({ x, text: e.text.replace(/^Erledigt: /, '') })));
+  /* Gehört ein Kalendertermin zu diesem Kontakt? Vorname und dazu Nachname oder gleiche Uhrzeit */
+  function sameMeeting(t, l, time) {
+    const ti = t.titel.toLowerCase(), w = l.name.toLowerCase().split(/\s+/);
+    return ti.includes(w[0]) && ((w.length > 1 && ti.includes(w[w.length - 1])) || (!!time && time === t.zeit));
+  }
+  function collect() {
+    const T = today(), h = st.c.heute, fresh = !!(h && h.datum === T), o = { h, fresh };
+    o.ziele = fresh ? (h.ziele || []).filter(Boolean).map(x => ({ key: 'z:' + x, text: x, done: tagOn('z:' + x) })) : [];
+    const agenda = st.l ? L.agenda(st.l, T) : [], items = fresh ? (h.termine || []).map(t => ({ zeit: t.zeit || '', bis: t.bis || '', titel: t.titel || '' })) : [];
+    if (st.l) {
+      st.l.leads.filter(l => isPipe(l) && !l.inactive && l.date === T).forEach(l => {
+        const hit = items.find(t => !t.lead && sameMeeting(t, l, l.time));
+        if (hit) hit.lead = l.id; else items.push({ zeit: l.time || '', bis: '', titel: L.SHORT[l.stage] + ' · ' + l.name, lead: l.id });
+      });
+      items.filter(t => !t.lead).forEach(t => { t.held = st.l.leads.some(l => Object.values(l.done).includes(T) && sameMeeting(t, l, '')); });
+    }
+    o.termine = items.map(t => { const key = 't:' + (t.zeit + ' ' + t.titel).trim(); return { ...t, key, done: !!t.held || (!t.lead && tagOn(key)) }; }).sort((a, b) => (a.zeit || '00:00').localeCompare(b.zeit || '00:00'));
+    o.leads = agenda.filter(it => !(it.kind === 'meeting' && it.date === T)); // heutige Termine stehen bei den Terminen
+    o.leadsDone = st.l ? logDone(st.l.leads) : [];
+    const steps = o.leads.filter(it => it.kind === 'step'), g = groupTodos(openTodos());
+    o.over = g.over.length;
+    o.todos = g.over.concat(g.today).filter(t => !steps.some(it => L.sameStep(t, it.l)));
+    o.todosDone = st.c.todos.filter(t => t.done && isToday(t.doneAt) && !(t.lead && o.leadsDone.some(d => d.x.id === t.lead))).sort((a, b) => b.doneAt - a.doneAt);
+    o.partner = st.p ? P.agenda(st.p, T) : []; o.partnerDone = st.p ? logDone(st.p.people) : [];
+    o.rout = openRoutines();
+    o.routDone = st.c.routines.filter(t => !paused(t) && (t.log || []).some(x => x.at && isToday(x.at))).map(t => [t, R.status(t, now())]).filter(([, x]) => x.state === 'ok');
+    o.pays = st.h ? st.h.payments.filter(p => !p.done && !p.monthly && p.date && p.date <= plus(7)).sort((a, b) => a.date.localeCompare(b.date)) : [];
+    o.backlog = st.l ? L.backlog(st.l).length : 0;
+    o.open = o.todos.length + o.leads.length + o.partner.length + o.rout.length + o.ziele.filter(z => !z.done).length;
+    o.done = o.todosDone.length + o.leadsDone.length + o.partnerDone.length + o.routDone.length + o.ziele.filter(z => z.done).length;
+    return o;
+  }
+  /* Karte mit Kopf, höchstens max Einträgen, Rest und Erledigtes klappen auf */
+  function hCard(o) {
+    const head = '<span class="hd" style="background:' + o.color + '"></span><b>' + o.title + '</b>' + (o.n != null ? '<span class="hn">' + o.n + '</span>' : '') + (o.sub ? '<span class="hs">' + o.sub + '</span>' : '');
+    return '<section class="hc"><div class="hh">' + (o.go ? '<button class="ht" data-go="' + o.go + '">' + head + '<span class="ha">›</span></button>' : '<div class="ht">' + head + '</div>') + '</div>' + o.body + '</section>';
+  }
+  const flip = (k, on, off) => '<button data-act="flip" data-v="' + k + '" aria-expanded="' + !!st.open[k] + '">' + (st.open[k] ? off : on) + '</button>';
+  function hBody(key, open, row, done, doneRow, empty, max = 3, extra = '') {
+    const long = open.length > max + 1, shown = long && !st.open[key] ? open.slice(0, max) : open, dk = key + '-ok';
+    const foot = (long ? flip(key, '+ ' + (open.length - max) + ' weitere', 'weniger zeigen') : '') + (done.length ? flip(dk, '✓ ' + done.length + ' erledigt', '✓ Erledigte ausblenden') : '') + extra;
+    return (shown.map(row).join('') || '<p class="hempty">' + empty + '</p>') + (st.open[dk] ? done.map(doneRow).join('') : '') + (foot ? '<div class="hf">' + foot + '</div>' : '');
+  }
+  /* Zeile: Kreis = abhaken, Text = öffnen. o: ref (data-…), tick, tap, text (HTML), lead, end, later, done, fix, prio, cls */
+  const hRow = o => '<div class="hr ' + (o.cls || '') + (o.done ? ' done' : '') + '" ' + (o.ref || '') + '><button class="check p' + (o.prio || 2) + (o.done ? ' on' : '') + '" ' + (o.fix ? 'disabled' : 'data-act="' + o.tick + '"') + ' aria-label="' + (o.done ? 'wieder öffnen' : 'abhaken') + ': ' + esc(o.plain) + '">' + I.check + '</button>'
+    + (o.lead ? '<span class="hl2">' + esc(o.lead) + '</span>' : '') + '<div class="hx' + (o.tap ? ' tap" data-act="' + o.tap + '"' : '"') + '>' + o.text + (o.end ? '<small>' + o.end + '</small>' : '') + '</div>'
+    + (o.later && !o.done ? '<button class="later" data-act="' + o.later + '" data-d="1" aria-label="auf morgen: ' + esc(o.plain) + '">morgen</button>' : '') + '</div>';
+  const lateTx = k => { const n = days(k, today()); return n > 1 ? '<span class="red">seit ' + n + ' Tagen</span>' : n === 1 ? '<span class="red">seit gestern</span>' : ''; };
+  const logRow = d => hRow({ text: '<b>' + esc(d.x.name) + '</b> <i>' + esc(d.text) + '</i>', plain: d.x.name, done: true, fix: true });
+
   function viewHeute() {
-    const k = counts(), b = st.c.board || {}, hr = now().getHours();
-    const left = b.deadline ? days(today(), b.deadline) : null;
-    let h = `<div class="hero"><b>${hr < 11 ? 'Guten Morgen' : hr < 17 ? 'Hallo' : 'Guten Abend'}${CFG.name ? ', ' + esc(CFG.name) : ''}</b><span>${left != null && left > 0 ? `Noch ${left} Tage bis zum Etappenziel (${esc(L.de(b.deadline))})` : esc(plain(b.headline))}</span></div>
-      <div class="tiles">
-        <button class="tile${k.over ? ' warn' : ''}" data-go="todos"><b>${k.todo}</b><span>To-dos fällig</span></button>
-        <button class="tile${k.lead ? ' warn' : ''}" data-go="leads"><b>${k.lead}</b><span>Leads fällig</span></button>
-        <button class="tile" data-go="routinen"><b>${k.rout}</b><span>Routinen offen</span></button>
-        <button class="tile${k.hGoal && k.hDone >= k.hGoal ? ' good' : ''}" data-go="ziele"><b>${k.hDone}/${k.hGoal}</b><span>Wochenziele</span></button>
-      </div>`;
-    const zoom = zoomHtml(); if (zoom) h += `<h2>Zoom-Räume</h2>${zoom}`;
-    const nothing = !k.over && !k.g.today.length && !k.lead;
-    h += `<h2>Fällig</h2>`;
-    if (nothing) h += '<div class="okmsg">Heute ist nichts mehr fällig ✓</div>';
-    h += sec('Leads', more('ag', k.lc ? k.lc.agenda : [], agendaItem, 4), 'hl');
-    h += sec('Partner', more('pag', k.pc ? k.pc.agenda : [], pAgendaItem, 3), 'hl');
-    h += sec('To-dos überfällig', more('ov', k.g.over, todoShort, 4), 'red', k.over > 1 ? '<button class="lnk" data-act="over-today">Alle auf heute</button>' : '');
-    h += sec('To-dos heute', more('td', k.g.today, todoShort, 5), 'hl');
-    if (k.backlog) h += `<h3>Rückstau <button class="lnk" data-act="go-backlog">${k.backlog} ohne nächsten Schritt ›</button></h3>`;
-    const r = openRoutines();
-    h += `<h2 id="routinen">Rollierende Aufgaben <small>${r.length} offen</small></h2>` + (r.length ? more('rt', r, routineItem, 4) : '<p class="empty">Nichts offen.</p>');
-    h += `<h2>Wochenziele <small>KW ${isoWeek(now()).w}</small></h2>` + habitsHtml();
-    h += `<h2>Nächste 7 Tage</h2>` + weekAhead();
-    return h;
+    const o = collect(), b = st.c.board || {}, hr = now().getHours(), left = b.deadline ? days(today(), b.deadline) : null;
+    const parts = [[o.todos.length, 'To-do', 'To-dos'], [o.leads.length, 'Lead', 'Leads'], [o.partner.length, 'Partner', 'Partner'], [o.rout.length, 'Routine', 'Routinen']].filter(x => x[0]);
+    const all = o.open + o.done, chat = t => CFG.chatUrl ? '<a class="lnk" href="' + esc(CFG.chatUrl) + '" target="_blank" rel="noopener">' + t + ' ›</a>' : '';
+    let h = '<div class="hero"><b>' + (hr < 11 ? 'Guten Morgen' : hr < 17 ? 'Hallo' : 'Guten Abend') + (CFG.name ? ', ' + esc(CFG.name) : '') + '</b><span>'
+      + (parts.length ? 'Heute noch offen: ' + parts.map(([n, a, z]) => '<strong>' + n + '</strong> ' + (n === 1 ? a : z)).join(' · ') : o.open ? 'Nur noch deine Tagesziele, dann ist alles erledigt.' : '<span class="ok">Für heute ist alles erledigt ✓</span>') + '</span>'
+      + '<div class="bar"><i style="width:' + (all ? Math.round(o.done / all * 100) : 0) + '%"></i></div><div class="hero-f"><span>' + (all ? o.done + ' von ' + all + ' geschafft' : 'Nichts geplant') + '</span>' + (left > 0 ? '<span>noch ' + left + ' Tage bis zum Etappenziel</span>' : '') + '</div></div>';
+    if (st.lost.length) h += '<div class="banner"><span>Beim letzten Mal vielleicht nicht gespeichert: ' + st.lost.map(esc).join(', ') + '. Bitte kurz prüfen.</span><button class="mini" data-act="lost-ok">OK</button></div>';
+
+    const zd = o.ziele.filter(z => z.done).length, allZ = o.ziele.length && zd === o.ziele.length;
+    h += hCard({ title: 'Tagesziele', color: '#9b5cf6', n: o.ziele.length ? zd + ' / ' + o.ziele.length : null,
+      body: (o.ziele.map(z => hRow({ ref: 'data-tag="' + esc(z.key) + '"', tick: 'tag', text: esc(z.text), plain: z.text, done: z.done, cls: 'zl' })).join('') || '<p class="hempty">' + (o.fresh ? 'Noch keine Tagesziele für heute.' : 'Heute noch nicht mit Claude abgestimmt.') + '</p>')
+        + (allZ ? '<div class="hf"><span class="ok">Alle geschafft ✓</span>' + chat('Nächste mit Claude festlegen') + '</div>' : !o.ziele.length && CFG.chatUrl ? '<div class="hf">' + chat('Check-up im Claude-Chat starten') + '</div>' : '')
+        + (o.fresh && o.h.hinweis ? '<p class="hnote">' + esc(o.h.hinweis) + '</p>' : '') });
+
+    const nowT = now().toTimeString().slice(0, 5), past = t => !!t.zeit && (t.bis || t.zeit) < nowT, tl = o.termine.filter(t => !t.done);
+    const terms = tl.filter(t => !past(t)).concat(tl.filter(past)), next = terms.find(t => t.zeit && !past(t));
+    const tRow = t => hRow({ ref: t.lead ? 'data-lead="' + esc(t.lead) + '"' : 'data-tag="' + esc(t.key) + '"', tick: t.lead ? 'l-complete' : 'tag', tap: t.lead ? 'lead' : '', lead: t.zeit || 'ganzt.', text: esc(t.titel), plain: t.titel, done: t.done, fix: t.held,
+      end: past(t) && !t.done ? (t.lead ? 'vorbei, stattgefunden?' : 'vorbei') : t === next && t.zeit ? 'als Nächstes' + (t.bis ? ', bis ' + esc(t.bis) : '') : '', cls: t === next ? 'nxt' : past(t) && !t.done ? 'past' : '' });
+    const zoom = zoomHtml();
+    h += hCard({ title: 'Termine', color: '#f5b841', n: terms.length, sub: o.fresh ? '' : 'Google-Termine kommen beim Abstimmen dazu',
+      body: hBody('h-term', terms, tRow, o.termine.filter(t => t.done), tRow, o.termine.length ? 'Alle Termine erledigt ✓' : 'Keine Termine.', 4) + (zoom ? '<div class="hz">' + zoom + '</div>' : '') });
+
+    const tdRow = t => { const l = t.lead && lead(t.lead); return hRow({ ref: 'data-todo="' + esc(t.id) + '"', tick: 'toggle', tap: 'edit', prio: t.prio, text: esc(t.text) + (l && !t.text.includes(l.name) ? ' <i>' + esc(l.name) + '</i>' : ''), plain: t.text, end: t.done ? '' : lateTx(t.due), done: t.done, later: 't-later' }); };
+    h += hCard({ title: 'To-dos', go: 'todos', color: '#34d399', n: o.todos.length, body: hBody('h-todo', o.todos, tdRow, o.todosDone, tdRow, 'Nichts fällig ✓', 3, o.over > 1 ? '<button data-act="over-today">Überfällige auf heute</button>' : '') });
+
+    const lRow = it => hRow({ ref: 'data-lead="' + esc(it.l.id) + '"', tick: { step: 'l-done', meeting: 'l-complete', service: 'l-contact' }[it.kind], tap: 'lead', lead: it.time, plain: it.l.name + ', ' + it.text, text: '<b>' + esc(it.l.name) + '</b> <i>' + esc(it.text) + (it.kind === 'meeting' ? ', stattgefunden?' : '') + '</i>', end: lateTx(it.date), later: it.kind === 'step' ? 'l-post' : '' });
+    h += hCard({ title: 'Leads', go: 'leads', color: '#6d8dff', n: st.l ? o.leads.length : null, body: !st.l ? '<p class="hempty">LeadBase-Datei nicht geladen.</p>'
+      : hBody('h-lead', o.leads, lRow, o.leadsDone, logRow, 'Heute nichts fällig ✓', 3, o.backlog ? '<button data-act="go-backlog">' + o.backlog + ' ohne nächsten Schritt ›</button>' : '') });
+
+    if (o.partner.length || o.partnerDone.length) {
+      const pRow = it => hRow({ ref: 'data-pid="' + esc(it.p.id) + '"', tick: it.kind === 'step' ? 'p-done' : 'p-open', tap: 'p-open', lead: it.time, plain: it.p.name + ', ' + it.text, text: '<b>' + esc(it.p.name) + '</b> <i>' + esc(it.text) + '</i>', end: lateTx(it.date), later: it.kind === 'step' ? 'p-post' : '' });
+      h += hCard({ title: 'Partner', go: 'partner', color: '#d946ef', n: o.partner.length, body: hBody('h-part', o.partner, pRow, o.partnerDone, logRow, 'Heute nichts fällig ✓') });
+    }
+    const rRow = ([t, x]) => hRow({ ref: 'data-routine="' + esc(t.id) + '"', tick: 'rdone', tap: 'ropen', prio: t.prio, text: esc(t.text), plain: t.text, done: x.state === 'ok', end: x.state === 'overdue' ? lateTx(x.end) : x.state === 'due' && x.end !== x.start ? 'bis ' + esc(when(x.end)) : '' });
+    h += hCard({ title: 'Routinen', color: '#2ec5ff', n: o.rout.length, body: hBody('h-rout', o.rout, rRow, o.routDone, rRow, 'Alles erledigt ✓') });
+    if (habits().length) { const w = habitWeek(), g = habits().reduce((a, x) => a + (Number(x.goal) || 1), 0), n = habits().reduce((a, x) => a + Math.min(Number(w[x.id]) || 0, Number(x.goal) || 1), 0);
+      h += hCard({ title: 'Wochenziele', go: 'ziele', color: '#34d399', n: n + ' / ' + g, sub: n >= g ? '<span class="ok">alle geschafft ✓</span>' : 'KW ' + isoWeek(now()).w, body: habitsHtml() }); }
+    if (o.pays.length) h += hCard({ title: 'Zahlungen', go: 'zahlungen', color: '#fb923c', n: o.pays.length, sub: 'nächste 7 Tage', body: o.pays.map(p => '<div class="hr tap" data-act="hh-item" data-k="payments" data-id="' + esc(p.id) + '"><div class="hx">' + esc(p.name) + '<small>' + hhDate(p.date) + '</small></div>' + hhAmt(E(H.payAmount(st.h, p))) + '</div>').join('') });
+    return h + '<details class="grp" data-k="week"><summary><i></i>Nächste 7 Tage<small>ansehen</small></summary><div class="hw">' + weekAhead() + '</div></details>';
+  }
+  const todoFlt = t => { const f = st.todoFilter; return !f || (f === 'p1' ? (t.prio || 2) === 1 : f === 'claude' ? t.area === 'Claude' || t.by === 'claude' : t.goal === f); };
+  function todoListHtml() {
+    const q = st.todoQ.trim().toLowerCase(), hit = t => [t.text, t.notes, t.area, t.lead && lead(t.lead) ? lead(t.lead).name : ''].join(' ').toLowerCase().includes(q);
+    if (st.todoView === 'erledigt') {
+      const done = st.c.todos.filter(t => t.done && t.doneAt && (q ? hit(t) : Date.now() - t.doneAt < 14 * 864e5)).sort((a, b) => b.doneAt - a.doneAt);
+      return done.length ? '<h3>' + (q ? 'Treffer · ' + done.length : 'Letzte 14 Tage') + '</h3>' + list(done, todoItem) : '<p class="empty" style="margin-top:12px">' + (q ? 'Nichts gefunden.' : 'Noch nichts erledigt.') + '</p>';
+    }
+    const g = groupTodos(openTodos().filter(q ? hit : todoFlt));
+    const body = sec('Überfällig', list(g.over, todoItem), 'red', g.over.length > 1 && !q && !st.todoFilter ? '<button class="lnk" data-act="over-today">Alle auf heute</button>' : '') + sec('Heute', list(g.today, todoItem), 'hl')
+      + sec('Nächste 7 Tage', list(g.week, todoItem)) + sec('Später', list(g.later, todoItem)) + sec('Ohne Datum', list(g.none, todoItem));
+    return (body || '<p class="empty" style="margin-top:12px">' + (q ? 'Nichts gefunden.' : 'Hier ist alles erledigt. Stark!') + '</p>') + '<p class="hint">Kreis = erledigt · Text antippen = bearbeiten oder verschieben</p>';
   }
   function viewTodos() {
-    const open = openTodos();
-    const f = st.todoFilter, flt = t => !f || (f === 'p1' ? (t.prio || 2) === 1 : f === 'claude' ? t.area === 'Claude' || t.by === 'claude' : t.goal === f);
-    const done = st.c.todos.filter(t => t.done && t.doneAt && Date.now() - t.doneAt < 14 * 864e5).sort((a, b) => b.doneAt - a.doneAt);
-    let h = `<div class="seg"><button data-act="tv" data-v="offen" class="${st.todoView === 'offen' ? 'on' : ''}">Offen <small>${open.length}</small></button><button data-act="tv" data-v="erledigt" class="${st.todoView === 'erledigt' ? 'on' : ''}">Erledigt <small>${done.length}</small></button></div>`;
-    if (st.todoView === 'erledigt') return h + (done.length ? '<h3>Letzte 14 Tage</h3>' + list(done, todoItem) : '<p class="empty" style="margin-top:12px">Noch nichts erledigt.</p>');
+    const open = openTodos(), f = st.todoFilter, nDone = st.c.todos.filter(t => t.done && t.doneAt && Date.now() - t.doneAt < 14 * 864e5).length;
     const chips = [['', 'Alle'], ['p1', 'Hoch']].concat(goals().map(g => [g.id, g.title])).concat(open.some(t => t.area === 'Claude' || t.by === 'claude') ? [['claude', 'Claude']] : []);
-    h += `<div class="chips">${chips.map(([v, t]) => `<button data-act="tf" data-v="${esc(v)}" class="${f === v ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>`;
-    const g = groupTodos(open.filter(flt));
-    const body = sec('Überfällig', list(g.over, todoItem), 'red', g.over.length > 1 ? '<button class="lnk" data-act="over-today">Alle auf heute</button>' : '') + sec('Heute', list(g.today, todoItem), 'hl')
-      + sec('Nächste 7 Tage', list(g.week, todoItem)) + sec('Später', list(g.later, todoItem)) + sec('Ohne Datum', list(g.none, todoItem));
-    return h + (body || '<p class="empty" style="margin-top:12px">Hier ist alles erledigt. Stark!</p>') + '<p class="hint">Kreis = erledigt · Text antippen = bearbeiten oder verschieben</p>';
+    return '<input class="search" type="search" id="tq" placeholder="To-do suchen …" value="' + esc(st.todoQ) + '" autocomplete="off"><div class="seg">' + [['offen', 'Offen', open.length], ['erledigt', 'Erledigt', nDone]].map(([v, t, n]) => '<button data-act="tv" data-v="' + v + '" class="' + (st.todoView === v ? 'on' : '') + '">' + t + ' <small>' + n + '</small></button>').join('') + '</div>'
+      + (st.todoView === 'offen' ? '<div class="chips">' + chips.map(([v, t]) => '<button data-act="tf" data-v="' + esc(v) + '" class="' + (f === v ? 'on' : '') + '">' + esc(t) + '</button>').join('') + '</div>' : '') + '<div id="todolist">' + todoListHtml() + '</div>';
   }
   function leadListHtml() {
     const lc = L.calc(st.l, today()), q = st.leadQ.trim().toLowerCase();
@@ -543,7 +712,7 @@
   }
   function subToggle(id) {
     const cur = !!((st.c.progress || {}).subs || {})[id];
-    apply(FILES.c, d => { d.progress = d.progress || {}; d.progress.subs = d.progress.subs || {}; d.progress.subs[id] = !cur; }, cur ? 'Teilziel wieder offen' : 'Teilziel erreicht ✓');
+    apply(FILES.c, d => { d.progress = d.progress || {}; d.progress.subs = d.progress.subs || {}; d.progress.subs[id] = !cur; stampP(d, 's:' + id); }, cur ? 'Teilziel wieder offen' : 'Teilziel erreicht ✓');
   }
   function subValForm(id) {
     const s = goals().flatMap(g => g.subs || []).find(x => x.id === id); if (!s) return;
@@ -553,7 +722,7 @@
       <div class="actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Speichern</button></div></form>`, d => {
       const f = d.querySelector('form'); setTimeout(() => f.v.focus(), 250);
       f.onsubmit = e => { e.preventDefault(); const val = f.v.value === '' ? '' : Number(f.v.value); d.close();
-        apply(FILES.c, x => { x.progress = x.progress || {}; x.progress.subs = x.progress.subs || {}; x.progress.subs[id] = val; }, 'Gespeichert'); };
+        apply(FILES.c, x => { x.progress = x.progress || {}; x.progress.subs = x.progress.subs || {}; x.progress.subs[id] = val; stampP(x, 's:' + id); }, 'Gespeichert'); };
     });
   }
   /* ---------- Haushalt (nur lesen): Reiter wie am PC, Rechnungen aus lib/haushalt-rechnen.js ---------- */
@@ -663,7 +832,7 @@
     x += sec('Zu prüfen · ' + check.length, list(check, hhPayItem), 'gold') + sec('Demnächst · ' + dated.length, list(dated, hhPayItem), 'hl') + sec('Monatlich · ' + monthly.length, list(monthly, hhPayItem));
     x += sec('Aus dem Haushaltsplan · ' + plan.length, list(plan, hhPlanItem), '', '<small style="text-transform:none;letter-spacing:0;font-weight:600">nächste Fälligkeit, 12 Monate</small>');
     if (!open.length && !plan.length) x += '<p class="empty" style="margin-top:12px">Keine anstehenden Zahlungen.</p>';
-    if (done.length) x += `<details class="grp"><summary><i style="background:var(--dim)"></i>Bezahlt<small>${done.length}</small></summary><div class="list" style="padding:0 8px 8px">${done.map(hhPayItem).join('')}</div></details>`;
+    if (done.length) x += `<details class="grp" data-k="hh-paid"><summary><i style="background:var(--dim)"></i>Bezahlt<small>${done.length}</small></summary><div class="list" style="padding:0 8px 8px">${done.map(hhPayItem).join('')}</div></details>`;
     return x;
   }
   function viewHaushalt() {
@@ -696,7 +865,7 @@
     let h = '';
     const zoom = zoomHtml(); if (zoom) h += `<h2>Zoom-Räume</h2>${zoom}`;
     const groups = (st.c.groups || []).map(g => [g, (g.links || []).filter(l => /^https?:\/\//.test(l.url || ''))]).filter(([, ls]) => ls.length);
-    if (groups.length) h += '<h2>Links aus dem Cockpit</h2>' + groups.map(([g, ls]) => `<details class="grp" style="--gc:${esc(/^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#2ec5ff')}"><summary><i></i>${esc(g.name)}<small>${ls.length}</small></summary>
+    if (groups.length) h += '<h2>Links aus dem Cockpit</h2>' + groups.map(([g, ls]) => `<details class="grp" data-k="lk-${esc(g.name)}" style="--gc:${esc(/^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#2ec5ff')}"><summary><i></i>${esc(g.name)}<small>${ls.length}</small></summary>
       <div class="links">${ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.name)}</span>${I.ext}</a>`).join('')}</div></details>`).join('');
     h += `<h2>App</h2><div class="links">${CFG.chatUrl ? `<a href="${esc(CFG.chatUrl)}" target="_blank" rel="noopener"><span>Claude-Chat öffnen</span>${I.ext}</a>` : ''}
       <a href="#" data-act="logout"><span>Abmelden</span></a></div>
@@ -709,31 +878,44 @@
     $('#title').textContent = TITLES[st.tab];
     const d = now().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
     const t = st.loadedAt ? new Date(st.loadedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
-    $('#sub').innerHTML = esc(d) + (t ? (st.err ? ` · <span class="off">offline, Stand ${esc(t)}</span>` : ' · Stand ' + esc(t)) : '');
+    $('#sub').innerHTML = esc(d) + (waiting() && st.err ? ` · <span class="off">offline, ${waiting()} ${waiting() === 1 ? 'Änderung wartet' : 'Änderungen warten'}</span>` : t ? (st.err ? ` · <span class="off">offline, Stand ${esc(t)}</span>` : ' · Stand ' + esc(t)) + (st.part.length ? ` · <span class="off">${esc(st.part.join(', '))} nicht aktuell</span>` : '') : '');
   }
+  let lastHtml = '';
+  document.addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details[data-k]')) st.open[d.dataset.k] = d.open; }, true);
   function render() {
     if (!st.c) return;
     const views = { heute: viewHeute, todos: viewTodos, leads: viewLeads, ziele: viewZiele, haushalt: viewHaushalt, mehr: viewMehr };
     renderHead();
-    $('#main').innerHTML = (D.LOKAL ? '<p class="testmode">Testmodus: Daten vom PC, Änderungen werden nicht gespeichert.</p>' : '') + views[st.tab]();
+    const html = (D.LOKAL ? '<p class="testmode">Testmodus: Daten vom PC, Änderungen werden nicht gespeichert.</p>' : '') + views[st.tab]();
+    if (html !== lastHtml || !$('#main').firstChild) { // nur neu zeichnen, wenn sich etwas geändert hat; Eingabe und aufgeklappte Gruppen bleiben
+      const a = document.activeElement, fid = a && a.id && a.closest('#main') ? a.id : '', pos = fid ? a.selectionStart : 0;
+      $('#main').innerHTML = html; lastHtml = html;
+      document.querySelectorAll('#main details[data-k]').forEach(d => { d.open = !!st.open[d.dataset.k]; });
+      if (fid && document.getElementById(fid)) { const n = document.getElementById(fid); n.focus({ preventScroll: true }); try { n.setSelectionRange(pos, pos); } catch (e) { /* Feld ohne Cursor */ } }
+    }
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
     const k = counts();
     $('[data-dot="todos"]').textContent = k.todo || ''; $('[data-dot="leads"]').textContent = k.lead || '';
     $('#tabs').hidden = false; $('#fab').hidden = !['heute', 'todos', 'leads'].includes(st.tab);
     $('#fab').setAttribute('aria-label', st.tab === 'leads' ? (st.leadMode === 'partner' ? 'Neuer Partner-Kontakt' : 'Neuer Kontakt') : 'Neues To-do');
-    const pq = $('#pq'); if (pq) pq.oninput = () => { st.pQ = pq.value; $('#plist').innerHTML = partnerListHtml(); };
-    const q = $('#lq'); if (q) q.oninput = () => { st.leadQ = q.value; $('#leadlist').innerHTML = leadListHtml(); };
+    const tq = $('#tq'); if (tq) tq.oninput = () => { lastHtml = ''; st.todoQ = tq.value; $('#todolist').innerHTML = todoListHtml(); };
+    const pq = $('#pq'); if (pq) pq.oninput = () => { lastHtml = ''; st.pQ = pq.value; $('#plist').innerHTML = partnerListHtml(); };
+    const q = $('#lq'); if (q) q.oninput = () => { lastHtml = ''; st.leadQ = q.value; $('#leadlist').innerHTML = leadListHtml(); };
     const ht = $('.hh-tabs'), hon = ht && ht.querySelector('.on'); // gewählten Haushalt-Reiter sichtbar halten
     if (hon) ht.scrollLeft += hon.getBoundingClientRect().left - ht.getBoundingClientRect().left - (ht.clientWidth - hon.offsetWidth) / 2;
-    const hq = $('#hq'); if (hq) hq.oninput = () => { st.hhQ = hq.value; $('#hhlist').innerHTML = hhCostList(H.calc(st.h)); };
+    const hq = $('#hq'); if (hq) hq.oninput = () => { lastHtml = ''; st.hhQ = hq.value; $('#hhlist').innerHTML = hhCostList(H.calc(st.h)); };
   }
   function goTab(t, anchor) {
     $('#toast').hidden = true; st.tab = t; localStorage.setItem('tk-handy-tab', t); render();
     if (anchor) { const el = document.getElementById(anchor); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; } }
     scrollTo(0, 0);
   }
+  function showRetry(msg) {
+    lastHtml = ''; $('#main').innerHTML = `<div class="login"><img src="lib/tk-icon.png" alt=""><h2>Cockpit</h2><p>${esc(msg)}</p><button class="btn main" id="again">Noch einmal versuchen</button></div>`;
+    $('#again').onclick = () => loadAll();
+  }
   function showLogin(msg) {
-    $('#tabs').hidden = true; $('#fab').hidden = true; $('#title').textContent = 'Cockpit'; $('#sub').textContent = '';
+    lastHtml = ''; $('#tabs').hidden = true; $('#fab').hidden = true; $('#title').textContent = 'Cockpit'; $('#sub').textContent = '';
     $('#main').innerHTML = `<div class="login"><img src="lib/tk-icon.png" alt=""><h2>Cockpit</h2><p>Melde dich mit deinem Microsoft-Konto an.<br>Die App liest dann deine Cockpit-Dateien aus dem OneDrive.</p>
       ${msg ? `<p class="red">${esc(msg)}</p>` : ''}<button class="btn main" id="login">Mit Microsoft anmelden</button></div>`;
     $('#login').onclick = () => D.login().catch(e => showLogin(e.message));
@@ -746,17 +928,20 @@
   const ptag = k => PTAG[k] || PS().short(k);
   /* Eine Person ändern: Datei normalisieren, Änderung anwenden, updatedAt setzen (Cockpit führt je Person nach updatedAt zusammen) */
   function partnerDo(id, fn, msg) {
+    const p0 = partner(id); if (!p0) return () => {};
+    const copy = clone(p0), undo = () => { restore(FILES.p, 'people', copy); toast('Zurückgenommen'); };
     apply(FILES.p, d => {
       const n = P.normalize(d), S = P.ctx(n), p = n.people.find(x => x.id === id); if (!p) return false;
       if (fn(p, S) === false) return false;
       p.updatedAt = Date.now(); d.version = 1; d.people = n.people; d.removed = n.removed;
-    }, msg);
+    }, msg, undo, msg && msg + ' (' + copy.name + ')');
+    return undo;
   }
   const pInPipe = p => PS().pipe.includes(p.stage);
   function pSilent(p) { const s = P.silentDays(p); return s == null ? '' : s === 0 ? 'heute Kontakt' : s === 1 ? 'gestern Kontakt' : `${s} Tage still`; }
   function pLine(p) {
     const T = today();
-    if (p.date) return `<div class="next${p.date < T ? ' red' : p.date === T ? ' cy' : ''}">Termin ${esc(PS().short(p.stage))}: ${esc(when(p.date))}${p.time ? ' ' + esc(p.time) : ''}${p.date < T ? ' – erledigt?' : ''}</div>`;
+    if (p.date) return `<div class="next${p.date < T ? ' red' : p.date === T ? ' cy' : ''}">Termin ${esc(PS().short(p.stage))}: ${esc(when(p.date))}${p.time ? ' ' + esc(p.time) : ''}${p.date < T ? ', erledigt?' : ''}</div>`;
     if (p.next.text) {
       const c = p.next.date && p.next.date < T ? ' red' : p.next.date === T ? ' cy' : '';
       return `<div class="next${c}">→ ${esc(p.next.text)}${p.next.date ? ' · ' + esc(when(p.next.date)) + (p.next.time ? ' ' + esc(p.next.time) : '') : ''}</div>`;
@@ -809,25 +994,26 @@
   }
   const pBack = id => `<button type="button" class="btn" data-pback="${esc(id)}">Zurück</button>`;
   function pBindBack(d) { d.querySelectorAll('[data-pback]').forEach(b => { b.onclick = e => { e.preventDefault(); pSheet(b.dataset.pback); }; }); }
-  function pStepForm(id, afterDone) {
+  function pStepDone(id) {
+    const p = partner(id); if (!p || !p.next.text) return;
+    const text = p.next.text, undo = partnerDo(id, p2 => p2.next.text === text && P.doneNext(p2), 'Erledigt ✓');
+    pStepForm(id, { text, undo });
+  }
+  function pStepForm(id, after) {
     const p = partner(id); if (!p) return;
-    const n = afterDone ? { text: '', date: plus(3), time: '' } : p.next;
-    sheet(`<form><h2>${afterDone ? 'Erledigt ✓ – wie geht’s weiter?' : 'Nächster Schritt'}</h2><p class="meta">${esc(p.name)}${afterDone && p.next.text ? ' · ' + esc(p.next.text) : ''}</p>
+    const n = after ? { text: '', date: plus(3), time: '' } : p.next;
+    sheet(`<form><h2>${after ? 'Erledigt ✓ Wie geht’s weiter?' : 'Nächster Schritt'}</h2><p class="meta">${esc(p.name)}${after ? ' · ' + esc(after.text) : ''}</p>
       <label class="field" style="margin-top:12px"><span>Was ist der nächste Schritt?</span><input name="text" value="${esc(n.text)}" placeholder="z. B. Kick-off ausmachen, zum OWE anmelden"></label>
       ${qdField('Wann?', 'date', n.date)}${timeField('time', n.time)}
-      <div class="actions">${afterDone ? '<button type="button" class="btn" data-nofollow>Kein weiterer Schritt</button>' : pBack(id)}<button class="btn main">Speichern</button></div>
-      ${!afterDone && p.next.text ? '<div class="actions" style="margin-top:8px"><button type="button" class="btn danger" style="flex:1" data-rm>Schritt entfernen</button></div>' : ''}</form>`, d => {
-      pBindBack(d);
+      <div class="actions">${after ? '<button type="button" class="btn" data-close>Kein weiterer Schritt</button>' : pBack(id)}<button class="btn main">Speichern</button></div>${after ? afterBtns : ''}
+      ${!after && p.next.text ? '<div class="actions" style="margin-top:8px"><button type="button" class="btn danger" style="flex:1" data-rm>Schritt entfernen</button></div>' : ''}</form>`, d => {
+      pBindBack(d); if (after) bindAfter(d, after);
       const f = d.querySelector('form'); setTimeout(() => f.text.focus(), 250);
-      const nf = d.querySelector('[data-nofollow]');
-      if (nf) nf.onclick = () => { d.close(); partnerDo(id, p2 => { if (!P.doneNext(p2)) return false; }, 'Erledigt ✓'); };
       const rm = d.querySelector('[data-rm]');
-      if (rm) rm.onclick = () => { d.close(); partnerDo(id, p2 => { if (!P.setNext(p2, '')) return false; }, 'Schritt entfernt'); };
+      if (rm) rm.onclick = () => { d.close(); partnerDo(id, p2 => P.setNext(p2, ''), 'Schritt entfernt'); };
       f.onsubmit = e => {
-        e.preventDefault(); const v = formVals(f);
-        if (!v.text && !afterDone) { f.text.focus(); return; }
-        d.close();
-        partnerDo(id, p2 => { if (afterDone) P.doneNext(p2); if (v.text) P.setNext(p2, v.text, v.date, v.time); }, afterDone ? (v.text ? 'Erledigt ✓ · nächster Schritt geplant' : 'Erledigt ✓') : 'Nächster Schritt gespeichert');
+        e.preventDefault(); const v = formVals(f); if (!v.text) { f.text.focus(); return; }
+        d.close(); partnerDo(id, p2 => P.setNext(p2, v.text, v.date, v.time), 'Nächster Schritt gespeichert');
       };
     });
   }
@@ -948,24 +1134,38 @@
     const tab = e.target.closest('#tabs button');
     if (tab) { goTab(tab.dataset.tab); return; }
     const go = e.target.closest('[data-go]');
-    if (go) { const g = go.dataset.go; if (g === 'routinen') { const el = document.getElementById('routinen'); if (el) el.scrollIntoView({ behavior: 'smooth' }); } else { if (g === 'leads') { st.leadView = 'heute'; st.leadQ = ''; } if (g === 'todos') { st.todoView = 'offen'; st.todoFilter = ''; } goTab(g); } return; }
+    if (go) { const g = go.dataset.go;
+      if (g === 'leads') { st.leadMode = 'kunden'; st.leadView = 'heute'; st.leadQ = ''; }
+      if (g === 'partner') { st.leadMode = 'partner'; st.pView = 'heute'; st.pQ = ''; }
+      if (g === 'todos') { st.todoView = 'offen'; st.todoFilter = ''; st.todoQ = ''; }
+      if (g === 'zahlungen') st.hhView = 'payments';
+      goTab({ partner: 'leads', zahlungen: 'haushalt' }[g] || g); return; }
     const a = e.target.closest('[data-act]'); if (!a) return;
-    const act = a.dataset.act;
+    const act = a.dataset.act, row = a.closest('.item, .hr');
+    if (row && row.classList.contains('leaving')) return; // Doppeltipp
+    /* Abhaken in einer Liste: Haken kurz zeigen, dann verschwindet die Zeile */
+    const tick = fn => { if (!row || row.classList.contains('done') || !a.classList.contains('check')) return fn(); a.classList.add('on'); row.classList.add('done', 'leaving'); setTimeout(fn, 260); };
     const todo = a.closest('[data-todo]'), rt = a.closest('[data-routine]'), hb = a.closest('[data-habit]'), ld = a.closest('[data-lead]'), pe = a.closest('[data-pid]');
     const pid = pe && pe.dataset.pid;
-    const P_ACTS = { 'p-open': pSheet, 'p-done': id => pStepForm(id, true), 'p-step': id => pStepForm(id, false), 'p-meet': pMeetForm, 'p-adv': pAdvance,
+    const P_ACTS = { 'p-open': pSheet, 'p-done': pStepDone, 'p-step': id => pStepForm(id, false), 'p-meet': pMeetForm, 'p-adv': pAdvance,
       'p-contact': id => pTextForm(id, 'contact'), 'p-note': id => pTextForm(id, 'note'), 'p-inactive': pInactiveForm };
     const lid = ld && ld.dataset.lead;
     const inSheet = !!a.closest('dialog');
-    const L_ACTS = { lead: leadSheet, 'l-done': id => stepForm(id, true), 'l-step': id => stepForm(id, false), 'l-meet': meetForm, 'l-complete': completeForm,
+    const L_ACTS = { lead: leadSheet, 'l-done': leadStepDone, 'l-step': id => stepForm(id, false), 'l-meet': meetForm, 'l-complete': completeForm,
       'l-contact': contactForm, 'l-note': noteForm, 'l-inactive': inactiveForm };
-    if (act === 'toggle' && todo) toggleTodo(todo.dataset.todo);
+    if (act === 'toggle' && todo) tick(() => toggleTodo(todo.dataset.todo));
+    else if (act === 't-later' && todo) moveTodos([todo.dataset.todo], plus(1), 'Auf morgen verschoben');
+    else if (act === 'tag') { const k = a.closest('[data-tag]').dataset.tag; if (k.startsWith('t:')) tick(() => tagToggle(k)); else tagToggle(k); }
+    else if (act === 'flip') { st.open[a.dataset.v] = !st.open[a.dataset.v]; render(); }
+    else if (act === 'lost-ok') { st.lost = []; localStorage.removeItem(LOST); render(); }
+    else if (act === 'ropen' && rt) routineSheet(rt.dataset.routine);
     else if (act === 'edit' && todo) todoDialog(todo.dataset.todo);
-    else if (act === 'rdone' && rt) routineDone(rt.dataset.routine);
+    else if (act === 'rdone' && rt) { if (inSheet) dlg().close(); tick(() => routineDone(rt.dataset.routine)); }
     else if (act === 'habit' && hb) tickHabit(hb.dataset.habit, Number(a.dataset.i));
+    else if (act === 'l-complete' && lid && lead(lid) && lead(lid).stage === 'potenzial') contactForm(lid);
     else if (L_ACTS[act] && lid) L_ACTS[act](lid);
     else if (P_ACTS[act] && pid) P_ACTS[act](pid);
-    else if (act === 'p-post' && pid) { if (inSheet) dlg().close(); const n = Number(a.dataset.d); partnerDo(pid, p2 => { if (!P.postpone(p2, n)) return false; }, 'Verschoben auf ' + when(plus(n))); }
+    else if (act === 'p-post' && pid) { if (inSheet) dlg().close(); const n = Number(a.dataset.d); partnerDo(pid, p2 => { if (!P.postpone(p2, plus(n))) return false; }, 'Verschoben auf ' + when(plus(n))); }
     else if (act === 'p-check' && pid) { const p = partner(pid), k = ((PS().by[p.stage] || {}).checks || [])[Number(a.dataset.k)]; if (!k) return; const on = !p.checks[k]; dlg().close(); partnerDo(pid, p2 => { if (!P.setCheck(p2, k, on)) return false; }, on ? '✓ ' + k : 'Zurückgenommen: ' + k); setTimeout(() => pSheet(pid), 300); }
     else if (act === 'p-wake' && pid) { dlg().close(); partnerDo(pid, (p2, S) => { if (!P.setInactive(S, p2, false)) return false; }, 'Reaktiviert'); }
     else if (act === 'p-revive' && pid) { dlg().close(); partnerDo(pid, (p2, S) => { if (!P.move(S, p2, p2.prevStage && p2.prevStage !== 'absage' && S.keys.includes(p2.prevStage) ? p2.prevStage : S.first)) return false; }, 'Reaktiviert'); }
@@ -977,8 +1177,7 @@
     else if (act === 'open-todo') todoDialog(a.dataset.id);
     else if (act === 'open-lead') leadSheet(a.dataset.id);
     else if (act === 'over-today') overdueToToday();
-    else if (act === 'go-backlog') { st.leadView = 'heute'; st.leadQ = ''; goTab('leads'); }
-    else if (act === 'more') { st.open[a.dataset.v] = true; render(); }
+    else if (act === 'go-backlog') { st.leadMode = 'kunden'; st.leadView = 'heute'; st.leadQ = ''; goTab('leads'); }
     else if (act === 'tv') { st.todoView = a.dataset.v; render(); }
     else if (act === 'tf') { st.todoFilter = a.dataset.v; render(); }
     else if (act === 'lv') { st.leadView = a.dataset.v; st.leadQ = ''; st.leadStage = ''; render(); }
@@ -990,7 +1189,7 @@
       const s = [...document.querySelectorAll('#hhlist [data-cat]')].find(x => x.dataset.cat === a.dataset.v); if (s) s.scrollIntoView({ block: 'start' }); }
     else if (act === 'sub') subToggle(a.dataset.id);
     else if (act === 'subval') subValForm(a.dataset.id);
-    else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); st.c = null; showLogin(); } }
+    else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); localStorage.removeItem(LOST); Object.values(wait).forEach(w => { w.length = 0; }); st.c = st.l = st.h = st.p = null; showLogin(); } }
   });
   $('#fab').onclick = () => st.tab === 'leads' ? (st.leadMode === 'partner' ? pNewForm() : newLeadForm()) : todoDialog(null);
   if (CFG.chatUrl) { $('#chat').href = CFG.chatUrl; $('#chat').hidden = false; }
@@ -1010,9 +1209,10 @@
 
   (async () => {
     try { await D.handleRedirect(); } catch (e) { return showLogin(e.message); }
-    if (!(await D.signedIn())) return showLogin();
+    if (!D.signedIn()) return showLogin();
+    if (!D.LOKAL) { try { st.lost = JSON.parse(localStorage.getItem(LOST)) || []; } catch (e) { st.lost = []; } }
     if (!D.LOKAL && loadCache()) { st.err = false; render(); }
     loadAll();
   })();
-  window.__handy = { st, render, goTab }; // nur zum Testen
+  window.__handy = { st, render, goTab, collect, wait }; // nur zum Testen
 })();
