@@ -34,7 +34,7 @@ Kann (überarbeitet 22.12.2026):
   pausierte Posten gedimmt und durchgestrichen, zählen nicht mit), Einnahmen, Vermögen, Zahlungen (mit Kategorie
   verknüpfte Zahlungen zeigen die aktuelle Kategoriesumme).
   Eintrag antippen = Detailblatt. Rechnungen aus `lib/haushalt-rechnen.js` wie am PC; ändern weiter am PC oder über Claude.
-- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat, **Zahl am App-Symbol** an/aus, Abmelden.
+- **Mehr:** Zoom-Räume, alle Web-Links aus dem Cockpit-Menü, Claude-Chat (Link einmal je Gerät eintragen, er steht nie im öffentlichen Code), **Zahl am App-Symbol** an/aus, Abmelden.
   Die Zahl zeigt, was heute noch offen ist, Stand beim letzten Öffnen. iPhone: nur als App vom Home-Bildschirm und mit erlaubten
   Mitteilungen (die App fragt einmal). Android: von den Browsern nicht unterstützt.
 - **Start:** Die App öffnet immer mit „Heute“, auch nach 30 Minuten Pause oder am neuen Tag.

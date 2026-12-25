@@ -877,6 +877,17 @@
     localStorage.setItem(BADGE, '1'); badge(); render(); toast('Zahl am App-Symbol ist an ✓');
   }
 
+  /* Link zum Handy-Chat: nur auf diesem Gerät gespeichert, nie in config.js (die ist öffentlich) */
+  const CHAT = 'tk-handy-chat', chatOk = u => /^https:\/\/claude\.ai\/\S+$/.test(u || '');
+  try { const u = localStorage.getItem(CHAT); CFG.chatUrl = chatOk(u) ? u : ''; } catch (e) { CFG.chatUrl = ''; }
+  function chatZeige() { const b = $('#chat'); b.hidden = !CFG.chatUrl; if (CFG.chatUrl) b.href = CFG.chatUrl; else b.removeAttribute('href'); }
+  function chatFrage() {
+    const v = prompt('Link zu deinem Claude-Chat einfügen. Er bleibt nur auf diesem Gerät. Leer lassen entfernt ihn.', CFG.chatUrl); if (v === null) return;
+    const u = v.trim(); if (u && !chatOk(u)) return toast('Der Link muss mit https://claude.ai/ beginnen.', null, true);
+    try { if (u) localStorage.setItem(CHAT, u); else localStorage.removeItem(CHAT); } catch (e) { return toast('Speichern hat nicht geklappt.', null, true); }
+    CFG.chatUrl = u; chatZeige(); render(); toast(u ? 'Claude-Chat verbunden ✓' : 'Link entfernt');
+  }
+
   function viewMehr() {
     let h = '';
     const zoom = zoomHtml(); if (zoom) h += `<h2>Zoom-Räume</h2>${zoom}`;
@@ -884,6 +895,7 @@
     if (groups.length) h += '<h2>Links aus dem Cockpit</h2>' + groups.map(([g, ls]) => `<details class="grp" data-k="lk-${esc(g.name)}" style="--gc:${esc(/^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#2ec5ff')}"><summary><i></i>${esc(g.name)}<small>${ls.length}</small></summary>
       <div class="links">${ls.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener"><span>${esc(l.name)}</span>${I.ext}</a>`).join('')}</div></details>`).join('');
     h += `<h2>App</h2><div class="links">${CFG.chatUrl ? `<a href="${esc(CFG.chatUrl)}" target="_blank" rel="noopener"><span>Claude-Chat öffnen</span>${I.ext}</a>` : ''}
+      <a href="#" data-act="chatlink"><span>${CFG.chatUrl ? 'Link zum Claude-Chat ändern' : 'Claude-Chat verbinden'}</span></a>
       <a href="#" data-act="badge"><span>Zahl am App-Symbol</span><b class="${badgeOn() ? 'ok' : 'meta'}">${badgeOn() ? 'an' : canBadge ? 'aus' : 'geht hier nicht'}</b></a>
       <a href="#" data-act="logout"><span>Abmelden</span></a></div>
       <p class="foot">Stand ${st.loadedAt ? esc(new Date(st.loadedAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) : '–'} · Nach unten ziehen = aktualisieren</p>`;
@@ -1204,6 +1216,7 @@
     else if (act === 'hh-filter') { st.hhFilter = a.dataset.v; if (st.hhView === 'overview') { st.hhView = 'costs'; st.hhQ = ''; } render(); }
     else if (act === 'pay') { if (inSheet) dlg().close(); const id = (a.dataset.id ? a : a.closest('[data-id]')).dataset.id; tick(() => payToggle(id)); }
     else if (act === 'badge') { e.preventDefault(); badgeToggle(); }
+    else if (act === 'chatlink') { e.preventDefault(); chatFrage(); }
     else if (act === 'badge-no') { localStorage.setItem(BADGE, '0'); render(); }
     else if (act === 'hh-item') { const k = a.closest('[data-k]'); hhSheet(k.dataset.k, k.dataset.id); }
     else if (act === 'hh-cat') { st.hhView = 'costs'; st.hhQ = ''; st.hhFilter = 'all'; render();
@@ -1213,7 +1226,7 @@
     else if (act === 'logout') { e.preventDefault(); if (confirm('Abmelden? Der gespeicherte Stand auf dem Handy wird gelöscht.')) { D.logout(); localStorage.removeItem(CACHE); localStorage.removeItem(LOST); Object.values(wait).forEach(w => { w.length = 0; }); st.c = st.l = st.h = st.p = st.note = null; badge(); showLogin(); } }
   });
   $('#fab').onclick = () => st.tab === 'leads' ? (st.leadMode === 'partner' ? pNewForm() : newLeadForm()) : todoDialog(null);
-  if (CFG.chatUrl) { $('#chat').href = CFG.chatUrl; $('#chat').hidden = false; }
+  chatZeige();
   $('#reload').onclick = () => loadAll();
   const idle = () => !document.hidden && st.c && !dlg().open && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
   /* Nach längerer Pause (30 Minuten oder neuer Tag) auch ohne Neustart wieder mit Heute beginnen */
