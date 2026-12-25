@@ -879,7 +879,7 @@
 
   /* Link zum Handy-Chat: nur auf diesem Gerät gespeichert, nie in config.js (die ist öffentlich) */
   const CHAT = 'tk-handy-chat', chatOk = u => /^https:\/\/claude\.ai\/\S+$/.test(u || '');
-  try { const u = localStorage.getItem(CHAT); CFG.chatUrl = chatOk(u) ? u : ''; } catch (e) { CFG.chatUrl = ''; }
+  try { const u = localStorage.getItem(CHAT); if (chatOk(u)) CFG.chatUrl = u; } catch (e) { /* dann gilt config.js */ }
   function chatZeige() { const b = $('#chat'); b.hidden = !CFG.chatUrl; if (CFG.chatUrl) b.href = CFG.chatUrl; else b.removeAttribute('href'); }
   function chatFrage() {
     const v = prompt('Link zu deinem Claude-Chat einfügen. Er bleibt nur auf diesem Gerät. Leer lassen entfernt ihn.', CFG.chatUrl); if (v === null) return;
