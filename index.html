@@ -2,6 +2,8 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<!-- Inhaltsregel: Hier läuft nur eigener Code, und Daten gehen nur an Microsoft (Anmeldung, OneDrive). Nie lockern, damit etwas „einfach geht“ -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.livefilestore.com https://*.sharepoint.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070b17">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="lib/tk-icon.png">
 <link rel="apple-touch-icon" href="lib/tk-icon.png">
-<link rel="stylesheet" href="app.css?v=11">
+<link rel="stylesheet" href="app.css?v=12">
 </head>
 <body>
 <div id="ptr" class="ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></div>
@@ -36,13 +38,13 @@
 </nav>
 <div id="toast" class="toast" hidden></div>
 <dialog id="dlg"></dialog>
-<script src="config.js?v=11"></script>
-<script src="lib/rhythmus.js?v=11"></script>
-<script src="lib/heute-rechnen.js?v=11"></script>
-<script src="lib/leads-rechnen.js?v=11"></script>
-<script src="lib/partner-rechnen.js?v=11"></script>
-<script src="lib/haushalt-rechnen.js?v=11"></script>
-<script src="daten.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="config.js?v=12"></script>
+<script src="lib/rhythmus.js?v=12"></script>
+<script src="lib/heute-rechnen.js?v=12"></script>
+<script src="lib/leads-rechnen.js?v=12"></script>
+<script src="lib/partner-rechnen.js?v=12"></script>
+<script src="lib/haushalt-rechnen.js?v=12"></script>
+<script src="daten.js?v=12"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>
