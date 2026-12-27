@@ -17,6 +17,7 @@
   const PRIO = { 1: 'hoch', 2: 'mittel', 3: 'niedrig' };
   const TAG = { potenzial: 'Pot.', gespraech: 'Gespr.', t0: 'T0', t1: 'T1', t2: 'T2', t3: 'T3', service: 'Service', absage: 'Absage' };
   const I = {
+    tray: '<svg viewBox="0 0 24 24"><path d="M4 13.5l2.5-8h11l2.5 8V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 13.5h4.5l1.2 2.5h4.6l1.2-2.5H20"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
     video: '<svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="12" height="11" rx="2.5"/><path d="M15 10.5l5.5-3v9l-5.5-3z"/></svg>',
     ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>'
@@ -183,7 +184,27 @@
   const formVals = f => Object.fromEntries([...new FormData(f)].map(([k, v]) => [k, String(v).trim()]));
 
   /* ---------- To-dos ---------- */
-  const openTodos = () => st.c.todos.filter(t => !t.done);
+  const aufgaben = () => st.c.todos.filter(HR.aufgabe); // ohne die Notizen im Eingang
+  const openTodos = () => aufgaben().filter(t => !t.done);
+  /* Eingang: ein Satz, den Claude im nächsten Check-up verteilt (Regeln in lib/heute-rechnen.js) */
+  function eingangSheet(id) {
+    const t = id ? st.c.todos.find(x => x.id === id) : null;
+    sheet(`<form><h2>${t ? 'Notiz im Eingang' : 'Eingang'}</h2>
+      <label class="field"><span>Was geht dir durch den Kopf? Claude verteilt es im nächsten Check-up.</span><textarea name="text" required rows="5" maxlength="1500" placeholder="Tippen oder über das Mikrofon der Tastatur diktieren">${esc(t ? t.text : '')}</textarea></label>
+      <p class="foot" style="margin-top:0;text-align:left">Nichts Sensibles von Mandanten (Gesundheit, Konto, Steuer).</p>
+      <div class="actions">${t ? '<button type="button" class="btn danger" data-del>Verwerfen</button>' : ''}<button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">${t ? 'Speichern' : 'Ablegen'}</button></div></form>`, d => {
+      const f = d.querySelector('form'), del = f.querySelector('[data-del]'); f.text.focus();
+      const weg = i => x => { const n = x.todos.length; x.todos = x.todos.filter(y => y.id !== i); if (x.todos.length === n) return false; x.removed = x.removed || {}; x.removed[i] = Date.now(); };
+      const da = c => x => { if (x.todos.some(y => y.id === c.id)) return false; if (x.removed) delete x.removed[c.id]; x.todos.push({ ...c, updatedAt: Date.now() }); };
+      if (del) del.onclick = () => { const c = clone(t); d.close(); apply(FILES.c, weg(id), 'Verworfen', () => apply(FILES.c, da(c), 'Wieder da')); };
+      f.onsubmit = e => {
+        e.preventDefault(); const text = f.text.value.trim(); if (!text) return; d.close();
+        if (t) return apply(FILES.c, x => { const y = x.todos.find(z => z.id === id); if (!y) return false; y.text = text; y.updatedAt = Date.now(); }, 'Gespeichert');
+        const n = Date.now(), nt = HR.neuerEingang(text, 'm' + n.toString(36), n);
+        apply(FILES.c, da(nt), 'Abgelegt ✓', () => apply(FILES.c, weg(nt.id), 'Zurückgenommen'), 'Eingang: ' + text.slice(0, 40));
+      };
+    });
+  }
   function groupTodos(arr) {
     const T = today(), g = { over: [], today: [], week: [], later: [], none: [] };
     for (const t of arr) {
@@ -236,7 +257,7 @@
   function todoDialog(id) {
     const t = id ? st.c.todos.find(x => x.id === id) : null;
     const v = t || { text: '', prio: 2, due: st.tab === 'heute' ? today() : '', area: '', goal: '', notes: '' };
-    const areas = [...new Set(st.c.todos.map(x => x.area).filter(Boolean))].sort();
+    const areas = [...new Set(aufgaben().map(x => x.area).filter(Boolean))].sort();
     sheet(`<form><h2>${t ? 'To-do bearbeiten' : 'Neues To-do'}</h2>
       <label class="field"><span>Was ist zu tun?</span><textarea name="text" required rows="2">${esc(v.text)}</textarea></label>
       ${qdField('Fällig', 'due', v.due)}
@@ -333,7 +354,7 @@
   }
   function silentTxt(l) { const s = L.silentDays(l); return s == null ? '' : s === 0 ? 'heute Kontakt' : s === 1 ? 'gestern Kontakt' : `${s} Tage still`; }
   const leadItem = l => {
-    const s = L.silentDays(l), meta = [l.source, isPipe(l) ? silentTxt(l) : '', l.stage === 't3' && !l.mailSent ? 'Konzept-Mail offen' : ''].filter(Boolean);
+    const s = L.silentDays(l), meta = [L.herkunftText(l), isPipe(l) ? silentTxt(l) : '', l.stage === 't3' && !l.mailSent ? 'Konzept-Mail offen' : ''].filter(Boolean);
     return `<div class="item tap" data-lead="${esc(l.id)}" data-act="lead"><span class="tag${isPipe(l) ? '' : ' grey'}">${esc(TAG[l.stage])}</span>
     <div class="body"><div class="tx">${esc(l.name)}</div>${leadLine(l)}${meta.length ? `<div class="meta${s != null && s >= 14 && isPipe(l) ? ' gold' : ''}">${meta.map(esc).join(' · ')}</div>` : ''}</div></div>`;
   };
@@ -358,7 +379,7 @@
     const l = lead(id); if (!l) return;
     const T = today(), meet = isPipe(l) && l.stage !== 'potenzial';
     const log = l.log.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.ts || 0) - (a.ts || 0)).slice(0, 20);
-    const head = [L.NAME[l.stage], l.source, l.stage === 't1' && l.t1via ? 'T1 ' + L.viaName(l.t1via) : '', l.t2plus ? 'T2+' : '', l.stage === 't3' ? (l.mailSent ? 'Konzept-Mail verschickt' : 'Konzept-Mail offen') : ''].filter(Boolean);
+    const head = [L.NAME[l.stage], L.herkunftText(l), l.tipp ? 'empfohlen von ' + l.tipp : '', l.stage === 't1' && l.t1via ? 'T1 ' + L.viaName(l.t1via) : '', l.t2plus ? 'T2+' : '', l.stage === 't3' ? (l.mailSent ? 'Konzept-Mail verschickt' : 'Konzept-Mail offen') : ''].filter(Boolean);
     const lc = L.lastContact(l);
     sheet(`<div data-lead="${esc(l.id)}"><h2>${esc(l.name)}</h2><p class="meta">${head.map(esc).join(' · ')}</p>
       ${l.inactive ? `<div class="banner"><span>Inaktiv seit ${esc(when(l.inactiveSince))}${l.inactiveReason ? ' · ' + esc(l.inactiveReason) : ''}</span><button class="mini" data-act="l-wake">Reaktivieren</button></div>` : ''}
@@ -498,7 +519,7 @@
     if (!st.l) return toast('LeadBase-Datei nicht geladen.', null, true);
     sheet(`<form><h2>Neuer Kontakt</h2>
       <label class="field" style="margin-top:12px"><span>Name</span><input name="name" required autocomplete="off"></label>
-      <div class="two"><label class="field"><span>Quelle</span><input name="source" list="srcs" placeholder="z. B. Empfehlung"><datalist id="srcs">${L.SOURCES.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
+      <div class="two"><label class="field"><span>Quelle</span><input name="source" list="srcs" placeholder="z. B. Empfehlung"><datalist id="srcs">${L.quellenNamen(st.l).map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
       <label class="field"><span>Stufe</span><select name="stage">${L.PIPE.map(k => `<option value="${k}"${k === 'gespraech' ? ' selected' : ''}>${esc(L.NAME[k])}</option>`).join('')}</select></label></div>
       <label class="field"><span>Kurzinfo</span><textarea name="info" rows="2" placeholder="Worum geht es? Keine sensiblen Daten."></textarea></label>
       <h3>Nächster Schritt</h3><label class="field"><span>Was ist der nächste Schritt?</span><input name="next" placeholder="z. B. Termin ausmachen"></label>${qdField('Wann?', 'date', plus(1))}
@@ -509,7 +530,7 @@
         const nid = L.uid(), n = Date.now();
         apply(FILES.l, x => {
           const nn = L.normalize(x); if (nn.leads.some(y => y.id === nid)) return false;
-          const l = L.normalize({ leads: [{ id: nid, name: v.name, source: v.source, stage: v.stage, info: v.info, createdAt: n, updatedAt: n }] }).leads[0];
+          const l = L.normalize({ leads: [{ id: nid, name: v.name, ...L.vonWem(nn, { source: v.source }), stage: v.stage, info: v.info, createdAt: n, updatedAt: n }] }).leads[0];
           L.addLog(l, 'Angelegt' + (l.source ? ' (Quelle: ' + l.source + ')' : '') + (l.stage !== 'potenzial' ? ' in ' + L.NAME[l.stage] : ''), 'step');
           if (v.next) L.setNext(l, v.next, v.date);
           nn.leads.push(l); x.version = 1; x.leads = nn.leads; x.removed = nn.removed;
@@ -565,7 +586,7 @@
     const steps = o.leads.filter(it => it.kind === 'step'), g = groupTodos(openTodos());
     o.over = g.over.length;
     o.todos = g.over.concat(g.today).filter(t => !steps.some(it => L.sameStep(t, it.l)));
-    o.todosDone = st.c.todos.filter(t => t.done && isToday(t.doneAt) && !(t.lead && o.leadsDone.some(d => d.x.id === t.lead))).sort((a, b) => b.doneAt - a.doneAt);
+    o.todosDone = aufgaben().filter(t => t.done && isToday(t.doneAt) && !(t.lead && o.leadsDone.some(d => d.x.id === t.lead))).sort((a, b) => b.doneAt - a.doneAt);
     o.partner = st.p ? P.agenda(st.p, T) : []; o.partnerDone = st.p ? logDone(st.p.people) : [];
     o.rout = openRoutines();
     o.routDone = st.c.routines.filter(t => !paused(t) && (t.log || []).some(x => x.at && isToday(x.at))).map(t => [t, R.status(t, now())]).filter(([, x]) => x.state === 'ok');
@@ -602,6 +623,9 @@
       + '<div class="bar"><i style="width:' + (all ? Math.round(o.done / all * 100) : 0) + '%"></i></div><div class="hero-f"><span>' + (all ? o.done + ' von ' + all + ' geschafft' : 'Nichts geplant') + '</span>' + (left > 0 ? '<span>noch ' + left + ' Tage bis zum Etappenziel</span>' : '') + '</div></div>';
     if (st.lost.length) h += '<div class="banner"><span>Beim letzten Mal vielleicht nicht gespeichert: ' + st.lost.map(esc).join(', ') + '. Bitte kurz prüfen.</span><button class="mini" data-act="lost-ok">OK</button></div>';
 
+    const ein = HR.eingang(st.c.todos);
+    h += '<section class="ein"><button class="ein-b" data-act="eingang">' + I.tray + '<span>Eingang: kurz etwas notieren</span></button>'
+      + (ein.length ? '<button class="ein-n" data-act="flip" data-v="eingang" aria-expanded="' + !!st.open.eingang + '">' + (ein.length === 1 ? '1 Notiz wartet' : ein.length + ' Notizen warten') + ' auf den Check-up <b>' + (st.open.eingang ? 'zuklappen' : 'ansehen') + '</b></button>' + (st.open.eingang ? ein.map(t => '<button class="ein-t" data-act="eingang" data-id="' + esc(t.id) + '">' + esc(t.text) + '</button>').join('') : '') : '') + '</section>';
     if (badgeAsk()) h += '<div class="banner info"><span>Am App-Symbol zeigen, wie viel heute noch offen ist?</span><button class="mini main" data-act="badge">Ja</button><button class="mini" data-act="badge-no">Nein</button></div>';
     const zd = o.ziele.filter(z => z.done).length, allZ = o.ziele.length && zd === o.ziele.length;
     h += hCard({ title: 'Tagesziele', color: '#9b5cf6', n: o.ziele.length ? zd + ' / ' + o.ziele.length : null, sub: o.check ? 'Check-up ' + new Date(o.check).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' ✓' : 'Check-up noch offen',
@@ -633,7 +657,7 @@
   function todoListHtml() {
     const q = st.todoQ.trim().toLowerCase(), hit = t => [t.text, t.notes, t.area, t.lead && lead(t.lead) ? lead(t.lead).name : ''].join(' ').toLowerCase().includes(q);
     if (st.todoView === 'erledigt') {
-      const done = st.c.todos.filter(t => t.done && t.doneAt && (q ? hit(t) : Date.now() - t.doneAt < 14 * 864e5)).sort((a, b) => b.doneAt - a.doneAt);
+      const done = aufgaben().filter(t => t.done && t.doneAt && (q ? hit(t) : Date.now() - t.doneAt < 14 * 864e5)).sort((a, b) => b.doneAt - a.doneAt);
       return done.length ? '<h3>' + (q ? 'Treffer · ' + done.length : 'Letzte 14 Tage') + '</h3>' + list(done, todoItem) : '<p class="empty" style="margin-top:12px">' + (q ? 'Nichts gefunden.' : 'Noch nichts erledigt.') + '</p>';
     }
     const g = groupTodos(openTodos().filter(q ? hit : todoFlt));
@@ -642,7 +666,7 @@
     return (body || '<p class="empty" style="margin-top:12px">' + (q ? 'Nichts gefunden.' : 'Hier ist alles erledigt. Stark!') + '</p>') + '<p class="hint">Kreis = erledigt · Text antippen = bearbeiten oder verschieben</p>';
   }
   function viewTodos() {
-    const open = openTodos(), f = st.todoFilter, nDone = st.c.todos.filter(t => t.done && t.doneAt && Date.now() - t.doneAt < 14 * 864e5).length;
+    const open = openTodos(), f = st.todoFilter, nDone = aufgaben().filter(t => t.done && t.doneAt && Date.now() - t.doneAt < 14 * 864e5).length;
     const chips = [['', 'Alle'], ['p1', 'Hoch']].concat(goals().map(g => [g.id, g.title])).concat(open.some(t => t.area === 'Claude' || t.by === 'claude') ? [['claude', 'Claude']] : []);
     return '<input class="search" type="search" id="tq" placeholder="To-do suchen …" value="' + esc(st.todoQ) + '" autocomplete="off"><div class="seg">' + [['offen', 'Offen', open.length], ['erledigt', 'Erledigt', nDone]].map(([v, t, n]) => '<button data-act="tv" data-v="' + v + '" class="' + (st.todoView === v ? 'on' : '') + '">' + t + ' <small>' + n + '</small></button>').join('') + '</div>'
       + (st.todoView === 'offen' ? '<div class="chips">' + chips.map(([v, t]) => '<button data-act="tf" data-v="' + esc(v) + '" class="' + (f === v ? 'on' : '') + '">' + esc(t) + '</button>').join('') + '</div>' : '') + '<div id="todolist">' + todoListHtml() + '</div>';
@@ -650,7 +674,7 @@
   function leadListHtml() {
     const lc = L.calc(st.l, today()), q = st.leadQ.trim().toLowerCase();
     if (q) {
-      const m = st.l.leads.filter(l => [l.name, l.info, l.source, l.next.text].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+      const m = st.l.leads.filter(l => [l.name, l.info, l.source, l.refBy, l.tipp, l.next.text].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
       return m.length ? '<h3>Treffer · ' + m.length + '</h3>' + list(m, leadItem) : '<p class="empty" style="margin-top:12px">Kein Kontakt gefunden.</p>';
     }
     const v = st.leadView;
@@ -1101,7 +1125,7 @@
       <label class="field" style="margin-top:12px"><span>Name</span><input name="pname" required autocomplete="off"></label>
       <div class="two"><label class="field"><span>Quelle</span><input name="source" list="psrcs" placeholder="z. B. LinkedIn"><datalist id="psrcs">${P.SOURCES.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
       <label class="field"><span>Stufe</span><select name="stage">${S.stages.map(s => `<option value="${s.key}"${s.key === (S.keys.includes('kennenlernen') ? 'kennenlernen' : S.first) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label></div>
-      <label class="field"><span>Steht unter (leer = direkt bei dir)</span><input name="under" placeholder="z. B. Arian Thielen"></label>
+      <label class="field"><span>Steht unter (leer = direkt bei dir)</span><input name="under" placeholder="z. B. Max Mustermann"></label>
       <label class="field"><span>Kurzinfo</span><textarea name="info" rows="2" placeholder="Wie kennt ihr euch, was reizt die Person?"></textarea></label>
       <h3>Nächster Schritt</h3><label class="field"><span>Was ist der nächste Schritt?</span><input name="next" placeholder="z. B. Kennenlern-Call ausmachen"></label>${qdField('Wann?', 'date', plus(1))}
       <div class="actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Anlegen</button></div></form>`, d => {
@@ -1187,6 +1211,7 @@
     else if (act === 't-later' && todo) moveTodos([todo.dataset.todo], plus(1), 'Auf morgen verschoben');
     else if (act === 'tag') { const k = a.closest('[data-tag]').dataset.tag; if (k.startsWith('t:')) tick(() => tagToggle(k)); else tagToggle(k); }
     else if (act === 'flip') { st.open[a.dataset.v] = !st.open[a.dataset.v]; render(); }
+    else if (act === 'eingang') eingangSheet(a.dataset.id);
     else if (act === 'lost-ok') { st.lost = []; localStorage.removeItem(LOST); render(); }
     else if (act === 'ropen' && rt) routineSheet(rt.dataset.routine);
     else if (act === 'edit' && todo) todoDialog(todo.dataset.todo);
